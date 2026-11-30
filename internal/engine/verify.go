@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/noris-network/mcs-backup/v2/internal/config"
 	"github.com/noris-network/mcs-backup/v2/internal/present"
 	"github.com/noris-network/mcs-backup/v2/internal/restic"
 	"github.com/noris-network/mcs-backup/v2/internal/service"
@@ -176,7 +177,7 @@ func (e *Engine) verifyFiles(ctx context.Context, repo *restic.Repo, snap restic
 		return fail(err, "cannot create the sandbox")
 	}
 	// The sandbox must never be inside the live data: it is deleted afterwards.
-	if within(e.cfg.Root, sandbox) {
+	if config.Within(e.cfg.Root, sandbox) {
 		_ = os.Remove(sandbox)
 		return fail(fmt.Errorf("sandbox %s is inside BACKUP_ROOT", sandbox), "refusing to run the restore test")
 	}
@@ -378,12 +379,6 @@ func restored(path string) bool {
 	}
 	matches, err := filepath.Glob(b.String())
 	return err == nil && len(matches) > 0
-}
-
-// within reports whether path is dir itself or lies below it.
-func within(dir, path string) bool {
-	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // forceRemove deletes a directory tree even if restic restored read-only

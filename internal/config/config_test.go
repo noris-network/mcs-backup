@@ -451,3 +451,24 @@ func TestEnviron(t *testing.T) {
 		t.Error("ResticEnviron() lacks AWS_ACCESS_KEY_ID")
 	}
 }
+
+func TestWithin(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		dir, path string
+		want      bool
+	}{
+		{"/mnt", "/mnt", true}, {"/mnt", "/mnt/x/y", true}, {"/mnt", "/mnt-other", false},
+		{"/mnt", "/tmp", false}, {"/mnt/", "/mnt/a", true}, {"/mnt/a", "/mnt", false},
+		{"/mnt", "/mnt/../tmp", false},
+		// relative paths are taken from the working directory
+		{wd, "sandbox", true}, {"data", filepath.Join(wd, "data", "sandbox"), true}, {wd, "../x", false},
+	} {
+		if got := Within(tt.dir, tt.path); got != tt.want {
+			t.Errorf("Within(%q, %q) = %v, want %v", tt.dir, tt.path, got, tt.want)
+		}
+	}
+}

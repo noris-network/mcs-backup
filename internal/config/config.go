@@ -613,19 +613,24 @@ func (l *loader) verify(c *Config) Verify {
 	if dir == "" {
 		dir = os.TempDir()
 	}
-	if c.Root != "" && within(c.Root, dir) {
+	if c.Root != "" && Within(c.Root, dir) {
 		l.fail("VERIFY_DIR", fmt.Errorf("%q must not be inside BACKUP_ROOT %q", dir, c.Root))
 	}
 	return v
 }
 
-// within reports whether path is dir itself or lies below it.
-func within(dir, path string) bool {
+// Within reports whether path is dir itself or lies below it. Relative paths
+// are taken from the working directory.
+func Within(dir, path string) bool {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return false
 	}
-	rel, err := filepath.Rel(dir, abs)
+	rel, err := filepath.Rel(absDir, abs)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 

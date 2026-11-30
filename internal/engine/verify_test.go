@@ -457,17 +457,3 @@ func TestForceRemove(t *testing.T) {
 		t.Errorf("sandbox with read-only directories still exists: %v", err)
 	}
 }
-
-func TestWithin(t *testing.T) {
-	for _, tt := range []struct {
-		dir, path string
-		want      bool
-	}{
-		{"/mnt", "/mnt", true}, {"/mnt", "/mnt/x/y", true}, {"/mnt", "/mnt-other", false},
-		{"/mnt", "/tmp", false}, {"/mnt/", "/mnt/a", true}, {"/mnt/a", "/mnt", false},
-	} {
-		if got := within(tt.dir, tt.path); got != tt.want {
-			t.Errorf("within(%q, %q) = %v, want %v", tt.dir, tt.path, got, tt.want)
-		}
-	}
-}
