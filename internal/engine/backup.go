@@ -391,7 +391,8 @@ func (e *Engine) postHook(parent context.Context, script, name string, args []st
 		return nil
 	}
 	sink.phase("wrapup")
-	ctx, cancelTimeout := context.WithTimeout(context.WithoutCancel(parent), e.cfg.Timeouts.PostHook)
+	// 0 is no limit, as for the other timeouts; a hard stop still ends it
+	ctx, cancelTimeout := withTimeout(context.WithoutCancel(parent), e.cfg.Timeouts.PostHook)
 	defer cancelTimeout()
 	ctx, cancel := hardStopContext(parent, ctx)
 	defer cancel()

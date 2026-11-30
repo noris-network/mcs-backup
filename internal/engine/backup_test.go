@@ -277,6 +277,23 @@ func TestBackupPostHookFailureIsAWarning(t *testing.T) {
 	}
 }
 
+func TestBackupPostHookTimeoutZeroIsNoLimit(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "hook.log")
+	post := script(t, `sleep 0.2; echo "$MCS_BACKUP_RESULT" > "$HOOKLOG"`)
+	r := newRig(t, false, "HOOKLOG="+log, "POST_BACKUP_SCRIPT="+post, "POST_HOOK_TIMEOUT=0")
+	r.main.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t)})
+	r.main.On(t, "backup", resticfake.Response{Stdout: summaryLine("new1", 3, 1000)})
+	r.main.On(t, "forget", resticfake.Response{Stdout: forgetJSON(t, 1, 0)})
+
+	res := r.e.Backup(t.Context(), service.BackupRequest{}, r.sink())
+	if res.Result != service.ResultSuccess {
+		t.Fatalf("result = %+v", res)
+	}
+	if got, _ := os.ReadFile(log); string(got) != "success\n" {
+		t.Errorf("the hook did not run to its end: %q", got)
+	}
+}
+
 func TestBackupPlausibility(t *testing.T) {
 	tests := []struct {
 		name         string
