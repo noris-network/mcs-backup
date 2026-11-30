@@ -83,6 +83,9 @@ func (a *app) renderRetention(r service.RetentionInfo) {
 	a.renderSnapshots(r.Remove)
 	if r.Held {
 		fmt.Fprintln(a.stdout, "\nThis is more than the retention guard allows: forget is held back until it is approved (mcs-backup approve-forget).")
+		if r.Copy {
+			fmt.Fprintln(a.stdout, "The approval applies the policy to the secondary repository as well.")
+		}
 	}
 }
 

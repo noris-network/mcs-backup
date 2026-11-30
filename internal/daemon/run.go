@@ -301,6 +301,9 @@ func (d *Daemon) ApproveForget(ctx context.Context, confirm string) (service.Ope
 			d.mu.Unlock()
 		}
 		msg := "forget removed " + present.Count(res.Main.Removed, "snapshot")
+		if res.Second != nil {
+			msg += fmt.Sprintf(", %d from the secondary repository", res.Second.Removed)
+		}
 		return outcome{result: res.Result, message: msg, err: res.Error, refresh: true}
 	})
 }

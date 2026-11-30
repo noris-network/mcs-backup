@@ -584,14 +584,14 @@ func TestForgetPreview(t *testing.T) {
 	c := newCLI(t)
 	c.fake.RetentionFn = func(context.Context) (service.RetentionInfo, error) {
 		return service.RetentionInfo{
-			Policy: "the last 10 snapshots", Hosts: []string{"me", "dummy"}, Total: 14, Foreign: 3, Held: true,
+			Policy: "the last 10 snapshots", Hosts: []string{"me", "dummy"}, Total: 14, Foreign: 3, Held: true, Copy: true,
 			Remove: []service.Snapshot{{ShortID: "aaaaaaaa", Time: cliNow.Add(-time.Hour)}, {ShortID: "bbbbbbbb", Time: cliNow.Add(-2 * time.Hour)}},
 		}, nil
 	}
 	if code := c.run("forget"); code != 0 {
 		t.Fatal(code, c.err())
 	}
-	for _, want := range []string{"keep the last 10 snapshots", "me, dummy", "14 snapshots", "3 snapshots of other hosts are never touched", "would remove 2 snapshots", "aaaaaaaa", "retention guard"} {
+	for _, want := range []string{"keep the last 10 snapshots", "me, dummy", "14 snapshots", "3 snapshots of other hosts are never touched", "would remove 2 snapshots", "aaaaaaaa", "retention guard", "secondary repository as well"} {
 		if !strings.Contains(c.out(), want) {
 			t.Errorf("output lacks %q:\n%s", want, c.out())
 		}

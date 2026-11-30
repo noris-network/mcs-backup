@@ -268,7 +268,7 @@ func TestRetentionInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	if info.Policy != "the last 10 snapshots" || info.Foreign != 1 || info.Total != 6 || len(info.Remove) != 4 ||
-		!info.Held || !slices.Equal(info.Hosts, []string{"me"}) {
+		!info.Held || !slices.Equal(info.Hosts, []string{"me"}) || info.Copy {
 		t.Errorf("info = %+v", info)
 	}
 	if !slices.IsSortedFunc(info.Remove, func(a, b service.Snapshot) int { return a.Time.Compare(b.Time) }) {
@@ -277,6 +277,18 @@ func TestRetentionInfo(t *testing.T) {
 	call := r.main.CallsTo(t, "forget")[0]
 	if !slices.Contains(call, "--dry-run") || !slices.Contains(call, "--no-lock") {
 		t.Errorf("a preview must not lock the repository: %q", call)
+	}
+}
+
+func TestRetentionInfoNamesTheCopy(t *testing.T) {
+	for _, env := range [][]string{nil, {"COPY_APPEND_ONLY=true"}} {
+		r := newRig(t, true, env...)
+		r.main.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t)})
+		r.main.On(t, "forget", resticfake.Response{Stdout: forgetJSON(t, 2, 0)})
+		info, err := r.e.Retention(t.Context())
+		if want := env == nil; err != nil || info.Copy != want {
+			t.Errorf("%v: info = %+v, %v: an approval applies the policy to a writable copy as well", env, info, err)
+		}
 	}
 }
 

@@ -538,10 +538,11 @@ func (a *app) newApproveForgetCmd() *cobra.Command {
 		Use:   "approve-forget",
 		Short: "Run the forget that the retention guard held back",
 		Long: `When forget would delete many snapshots at once, the retention guard holds it back.
-"mcs-backup forget" shows what it would delete; this command runs it once.`,
+"mcs-backup forget" shows what it would delete; this command runs it once, on the
+main repository and on the secondary one, if there is one.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			word, err := a.confirm(assumeYes, service.ConfirmForget, "This permanently removes the snapshots shown by \"mcs-backup forget\".")
+			word, err := a.confirm(assumeYes, service.ConfirmForget, "This permanently removes the snapshots shown by \"mcs-backup forget\", and applies the policy to the secondary repository as well, if there is one.")
 			if err != nil {
 				return err
 			}

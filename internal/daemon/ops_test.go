@@ -383,6 +383,9 @@ func TestAppendOnlySuspiciousBackupIsReportedUntilAPlausibleOne(t *testing.T) {
 func TestRetentionHeldAndApproval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := newTestDaemon(t, func(f *fakeEngine) {
+			f.approve = func(context.Context, engine.Sink) engine.ApproveResult {
+				return engine.ApproveResult{Result: service.ResultSuccess, Main: engine.ForgetOutcome{Ran: true, Removed: 4}, Second: &engine.ForgetOutcome{Ran: true, Removed: 3}}
+			}
 			f.backup = func(context.Context, service.BackupRequest, engine.Sink) engine.BackupResult {
 				return engine.BackupResult{
 					Result: service.ResultWarning, Snapshot: "new1", Warnings: []string{"forget held"},
@@ -430,6 +433,9 @@ func TestRetentionHeldAndApproval(t *testing.T) {
 		st, _ = d.Status(ctx)
 		if st.ForgetHeld || st.LastRuns[service.KindForget].Result != service.ResultSuccess {
 			t.Errorf("status = %+v", st)
+		}
+		if msg := st.LastRuns[service.KindForget].Message; msg != "forget removed 4 snapshots, 3 from the secondary repository" {
+			t.Errorf("message = %q: it names what was removed from both repositories", msg)
 		}
 		stop()
 	})

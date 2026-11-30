@@ -198,7 +198,7 @@ func (e *Engine) ApproveForget(ctx context.Context, sink Sink) ApproveResult {
 
 // Retention previews the retention policy on the main repository.
 func (e *Engine) Retention(ctx context.Context) (service.RetentionInfo, error) {
-	info := service.RetentionInfo{Policy: e.cfg.Retention.Describe(), AppendOnly: e.cfg.AppendOnly}
+	info := service.RetentionInfo{Policy: e.cfg.Retention.Describe(), AppendOnly: e.cfg.AppendOnly, Copy: e.second != nil && !e.cfg.Copy.AppendOnly}
 	snaps, err := e.main.Snapshots(ctx)
 	if err != nil {
 		return info, err

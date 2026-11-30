@@ -570,6 +570,9 @@ func (m *Model) forgetPage() string {
 	}
 	if r.Held {
 		b.WriteString("\n" + styleWarn.Render(wrap("That is more than the retention guard allows: forget is held back until it is approved (F on the overview).", m.width)))
+		if r.Copy {
+			b.WriteString("\n" + wrap("The approval applies the policy to the secondary repository as well.", m.width))
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

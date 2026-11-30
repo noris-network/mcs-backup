@@ -45,7 +45,7 @@
 <ul>{{range .Remove}}<li><code>{{.ShortID}}</code> {{stamp .Time}}{{if .Note}}, {{.Note}}{{end}}</li>{{end}}</ul>
 {{if .Held}}
 <form method="post" action="/forget/approve" class="stack">
-  <p class="dot bad">That is more than the retention guard allows: forget is held back until it is approved.</p>
+  <p class="dot bad">That is more than the retention guard allows: forget is held back until it is approved.{{if .Copy}} The approval applies the policy to the secondary repository as well.{{end}}</p>
   <label><span>Type <code>forget</code> to run it now</span> <input name="confirm" autocomplete="off"></label>
   <button class="danger">Approve the forget</button>
 </form>

@@ -269,6 +269,9 @@ type RetentionInfo struct {
 	Remove []Snapshot `json:"remove,omitempty"`
 	// Held is set if the retention guard would hold back this forget.
 	Held bool `json:"held"`
+	// Copy: an approved forget applies the policy to the secondary
+	// repository as well, whose snapshots are not listed here.
+	Copy bool `json:"copy,omitempty"`
 	// PausedBy is the snapshot tagged suspicious that pauses forget until it
 	// is acknowledged; Remove and Held are not worked out then.
 	PausedBy string `json:"paused_by,omitempty"`
