@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -58,6 +59,32 @@ func TestFake(t *testing.T) {
 	}
 	if f.LastEnv(t)["FAKE_MARKER"] != "yes" || f.LastDir(t) == "" {
 		t.Errorf("env/dir not recorded: %v %q", f.LastEnv(t)["FAKE_MARKER"], f.LastDir(t))
+	}
+}
+
+func TestFakeRun(t *testing.T) {
+	f := New(t)
+	out := filepath.Join(t.TempDir(), "out")
+	f.On(t, "restore", Response{Run: `printf '%s|' "$@" > "$OUT"`, Stdout: "done\n"})
+	cmd := exec.CommandContext(t.Context(), f.Bin, "restore", "--target", "a b")
+	cmd.Env = append(cmd.Environ(), "OUT="+out)
+	if got, err := cmd.Output(); err != nil || string(got) != "done\n" {
+		t.Fatalf("restore: %q, %v", got, err)
+	}
+	if got, _ := os.ReadFile(out); string(got) != "restore|--target|a b|" {
+		t.Errorf("the code got %q", got)
+	}
+
+	// a response registered again does not keep the parts it no longer has
+	_ = os.Remove(out)
+	f.On(t, "restore", Response{Stdout: "plain\n"})
+	cmd = exec.CommandContext(t.Context(), f.Bin, "restore")
+	cmd.Env = append(cmd.Environ(), "OUT="+out)
+	if got, err := cmd.Output(); err != nil || string(got) != "plain\n" {
+		t.Fatalf("restore: %q, %v", got, err)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Error("the code of the earlier response still ran")
 	}
 }
 

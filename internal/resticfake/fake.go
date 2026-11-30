@@ -23,6 +23,9 @@ type Response struct {
 	// Early is written to stderr before the delay, like the messages restic
 	// prints while it retries.
 	Early string
+	// Run is shell code that runs before the output, with the arguments of
+	// the invocation in "$@", e.g. to create the files of a restore.
+	Run string
 }
 
 // Fake is a fake restic executable in a temporary directory.
@@ -73,6 +76,7 @@ if [ -f "$p.sleep" ]; then
 else
   [ -f "$p.early" ] && cat "$p.early" >&2
 fi
+[ -f "$p.run" ] && sh "$p.run" "$@"
 cat "$p.stdout"
 cat "$p.stderr" >&2
 exit "$(cat "$p.exit")"
@@ -101,11 +105,17 @@ func (f *Fake) On(t testing.TB, command string, responses ...Response) {
 			p + ".stderr": r.Stderr,
 			p + ".exit":   strconv.Itoa(r.Exit),
 		}
-		if r.Early != "" {
-			files[p+".early"] = r.Early
-		}
+		// the optional parts of a response registered earlier must not stay
+		optional := map[string]string{p + ".early": r.Early, p + ".run": r.Run, p + ".sleep": ""}
 		if r.Sleep > 0 {
-			files[p+".sleep"] = strconv.FormatFloat(r.Sleep.Seconds(), 'f', 3, 64)
+			optional[p+".sleep"] = strconv.FormatFloat(r.Sleep.Seconds(), 'f', 3, 64)
+		}
+		for name, content := range optional {
+			if content != "" {
+				files[name] = content
+			} else if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
 		}
 		for name, content := range files {
 			if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
