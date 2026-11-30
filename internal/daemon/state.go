@@ -140,6 +140,8 @@ func (d *Daemon) saveRuns() {
 	if !ok {
 		return
 	}
+	d.saveMu.Lock()
+	defer d.saveMu.Unlock()
 	d.mu.Lock()
 	p := persistedRuns{LastRuns: maps.Clone(d.lastRuns), Logs: map[service.Kind]persistedLog{}, UntaggedSuspicious: d.untaggedSuspicious, ForgetHeld: d.forgetHeld}
 	for kind, l := range d.logs {
@@ -199,12 +201,18 @@ func (d *Daemon) loadState() {
 	d.log.Info("maintenance window continues after the restart", "until", p.MaintenanceUntil)
 }
 
-// saveState writes the persistent state, or removes the file if there is none.
-func (d *Daemon) saveState(p persisted) {
+// saveState writes the persistent state as it is now, or removes the file if
+// there is none.
+func (d *Daemon) saveState() {
 	path, ok := d.statePath(stateFile)
 	if !ok {
 		return
 	}
+	d.saveMu.Lock()
+	defer d.saveMu.Unlock()
+	d.mu.Lock()
+	p := persisted{MaintenanceUntil: d.maintUntil}
+	d.mu.Unlock()
 	if p.MaintenanceUntil.IsZero() {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			d.log.Warn("cannot remove the state file", "error", err)

@@ -259,7 +259,7 @@ func (d *Daemon) endMaintenance() {
 	}
 	d.maintUntil = time.Time{}
 	d.mu.Unlock()
-	d.saveState(persisted{})
+	d.saveState()
 	d.log.Info("maintenance window ended")
 	d.publishStatusChange()
 	d.catchUp("maintenance window ended")
@@ -276,7 +276,7 @@ func (d *Daemon) SetSchedule(ctx context.Context, req service.ScheduleRequest) (
 		d.maintUntil = time.Time{}
 		d.armMaintenanceLocked()
 		d.mu.Unlock()
-		d.saveState(persisted{})
+		d.saveState()
 		d.log.InfoContext(ctx, "scheduled backups switched", "action", req.Action, "source", source)
 		if req.Action == service.ScheduleEnable {
 			d.catchUp("enabled")
@@ -290,7 +290,7 @@ func (d *Daemon) SetSchedule(ctx context.Context, req service.ScheduleRequest) (
 		until := d.maintUntil
 		d.armMaintenanceLocked()
 		d.mu.Unlock()
-		d.saveState(persisted{MaintenanceUntil: until})
+		d.saveState()
 		d.log.InfoContext(ctx, "maintenance window opened", "until", until, "source", source)
 	default:
 		return service.Status{}, fmt.Errorf("unknown schedule action %q", req.Action)

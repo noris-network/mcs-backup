@@ -132,6 +132,10 @@ type Daemon struct {
 	// the state directory is examined once, see statePath
 	stateOnce sync.Once
 	stateOK   bool
+	// saveMu orders the writes of the state files: each reads the state after
+	// it got the turn, so the last write holds the latest state. It is taken
+	// before mu.
+	saveMu sync.Mutex
 
 	// opsCtx is the parent of all operations; it ends at shutdown, after the
 	// operations were asked to stop.

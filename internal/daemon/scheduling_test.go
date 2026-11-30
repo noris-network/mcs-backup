@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -462,6 +463,39 @@ func TestMaintenanceWindow(t *testing.T) {
 			}
 		})
 	})
+}
+
+// Clients that change the schedule at the same time must leave a state file
+// that holds the state the daemon ends up with.
+func TestStateFileFollowsConcurrentChanges(t *testing.T) {
+	d := newTestDaemon(t, nil)
+	path := filepath.Join(d.stateDir, "state.json")
+	for round := range 20 {
+		var wg sync.WaitGroup
+		for i := range 16 {
+			wg.Go(func() {
+				req := service.ScheduleRequest{Action: service.ScheduleMaintenance, For: service.Duration(time.Duration(i+1) * time.Minute)}
+				if i%3 == 0 {
+					req = service.ScheduleRequest{Action: service.ScheduleDisable}
+				}
+				if _, err := d.SetSchedule(t.Context(), req); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		d.mu.Lock()
+		until := d.maintUntil
+		d.mu.Unlock()
+		data, err := os.ReadFile(path)
+		var saved persisted
+		switch {
+		case until.IsZero() && !os.IsNotExist(err):
+			t.Fatalf("round %d: no window, but the state file holds %q (%v)", round, data, err)
+		case !until.IsZero() && (err != nil || json.Unmarshal(data, &saved) != nil || !saved.MaintenanceUntil.Equal(until)):
+			t.Fatalf("round %d: window until %v, but the state file holds %q (%v)", round, until, data, err)
+		}
+	}
 }
 
 func TestMaintenanceWindowSurvivesARestart(t *testing.T) {
