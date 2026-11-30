@@ -8,4 +8,4 @@
 # notes in the working tree that are not part of the repository
 /PLAN.md
 /HANDOVER.md
-/FINDINGS.md
+/FINDINGS*.md
