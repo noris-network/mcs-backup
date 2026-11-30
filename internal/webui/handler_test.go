@@ -128,6 +128,12 @@ func TestEverythingNeedsALogin(t *testing.T) {
 	if s.do("GET", "/static/app.css", nil).status != http.StatusOK {
 		t.Error("the stylesheet needs no login")
 	}
+	// without a login nothing but the static files themselves
+	for _, p := range []string{"/static/", "/static/%2e%2e/templates/overview.html", "/static/..%2ftemplates/overview.html", "/static/%2e%2e/"} {
+		if got := s.do("GET", p, nil); got.status == http.StatusOK || strings.Contains(got.body, "{{") {
+			t.Errorf("GET %s = %d without a login:\n%.200s", p, got.status, got.body)
+		}
+	}
 }
 
 func TestLoginCodeWorksOnceAndBriefly(t *testing.T) {

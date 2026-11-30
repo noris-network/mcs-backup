@@ -24,8 +24,14 @@ import (
 	"github.com/noris-network/mcs-backup/v2/internal/service"
 )
 
-//go:embed static templates
-var assets embed.FS
+// The files under /static/ are served without a login; the templates are
+// embedded apart so that no path leads from there to them.
+var (
+	//go:embed static
+	staticFiles embed.FS
+	//go:embed templates
+	templateFiles embed.FS
+)
 
 const (
 	sessionCookie = "mcs_session"
@@ -81,7 +87,7 @@ func NewHandler(svc service.Service, auth *Auth, o Options) http.Handler {
 		},
 	}
 	for _, name := range []string{"overview", "snapshots", "locks", "access", "log", "restore", "restore_check", "files", "diff", "login_failed", "off"} {
-		h.pages[name] = template.Must(template.New("").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/live.html", "templates/"+name+".html"))
+		h.pages[name] = template.Must(template.New("").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/live.html", "templates/"+name+".html"))
 	}
 	h.routes()
 	return secure(h.mux)
@@ -89,7 +95,14 @@ func NewHandler(svc service.Service, auth *Auth, o Options) http.Handler {
 
 func (h *Handler) routes() {
 	m := h.mux
-	m.Handle("GET /static/", http.FileServerFS(assets))
+	files := http.FileServerFS(staticFiles)
+	m.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r) // no listing of the directory
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
 	m.HandleFunc("GET /login", h.login)
 
 	auth := func(pattern string, f http.HandlerFunc) { m.Handle(pattern, h.authed(f)) }
