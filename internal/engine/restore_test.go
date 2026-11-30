@@ -161,6 +161,22 @@ func TestRestoreInPlace(t *testing.T) {
 	}
 }
 
+// An exact restore in place deletes everything in BACKUP_ROOT that is not in
+// the snapshot, also what the backups leave out: the safety snapshot has to
+// cover all of it.
+func TestRestoreSafetySnapshotCoversTheWholeRoot(t *testing.T) {
+	r := restoreRig(t, "BACKUP_PATHS=data", "EXCLUDE_PATHS=*.log:cache")
+
+	res := r.e.Restore(t.Context(), service.RestoreRequest{Snapshot: "latest", Confirm: "latest"}, r.sink())
+	if res.Result != service.ResultSuccess || res.SafetySnapshot != "safety1" {
+		t.Fatalf("result = %+v", res)
+	}
+	call := r.main.CallsTo(t, "backup")[0]
+	if !slices.Equal(call[len(call)-2:], []string{"--", "."}) || slices.Contains(call, "--exclude") || slices.Contains(call, "data") {
+		t.Errorf("safety snapshot call = %q, want all of BACKUP_ROOT without excludes", call)
+	}
+}
+
 func TestRestoreNeedsConfirmation(t *testing.T) {
 	for _, confirm := range []string{"", "yes", "snap2", "snap"} {
 		r := restoreRig(t)

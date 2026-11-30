@@ -160,10 +160,16 @@ func (e *Engine) runBackup(ctx context.Context, snaps []restic.Snapshot, origin 
 		Paths:    e.cfg.Paths,
 		Extra:    e.cfg.Restic.Backup,
 	}
-	if e.cfg.PipeMode() {
+	switch {
+	case e.cfg.PipeMode():
 		opts.Paths = nil
 		opts.StdinCommand = []string{e.cfg.Pipe.InScript}
 		opts.StdinFilename = e.cfg.Pipe.InFilename
+	case origin == service.OriginPreRestore:
+		// the safety snapshot covers what an in-place restore may delete:
+		// everything in BACKUP_ROOT that is not in the snapshot, also what
+		// BACKUP_PATHS leaves out or EXCLUDE_PATHS excludes
+		opts.Paths, opts.Excludes = []string{"."}, nil
 	}
 	if opts.Parent != "" {
 		sink.logf("using snapshot %s as parent", short(opts.Parent))

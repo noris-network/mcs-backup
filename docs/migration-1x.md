@@ -119,13 +119,14 @@ their policy.
   the instance, without the service.
 * Restoring in place **needs a confirmation**: you type the snapshot name, or
   pass `--confirm` (required without a terminal).
-* Before the data is replaced, a **safety snapshot** (tag `pre-restore`) is
-  taken. If that fails the restore stops; `--no-safety-snapshot` continues
-  deliberately.
-* `restore` restores `exact` by default: files that are not in the snapshot are
-  removed. 1.x left them in place; `--merge` keeps them as 1.x did. `--include`
-  restores parts. `/opt/bin/cleanup-backup-root.sh`, which deleted everything
-  in `BACKUP_ROOT`, is gone from the image.
+* Before the data is replaced, a **safety snapshot** (tag `pre-restore`) of all
+  of `BACKUP_ROOT` is taken, without `BACKUP_PATHS` and `EXCLUDE_PATHS`. If that
+  fails the restore stops; `--no-safety-snapshot` continues deliberately.
+* `restore` restores `exact` by default: files in `BACKUP_ROOT` that are not in
+  the snapshot are removed, also those the backups leave out. 1.x left them in
+  place; `--merge` keeps them as 1.x did. `--include` restores parts.
+  `/opt/bin/cleanup-backup-root.sh`, which deleted everything in `BACKUP_ROOT`,
+  is gone from the image.
 * Free space is checked first; `--force` overrides a warning.
 * **`POST_RESTORE_SCRIPT` also runs after a failed restore**, so that it can
   undo what `PRE_RESTORE_SCRIPT` did. A script that starts the application must

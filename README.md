@@ -111,7 +111,8 @@ reachable, 4 another operation is running.
   touches only the snapshots of its own instance, so repositories can be shared
   safely.
 * **Unwanted restores.** In-place restores need a typed confirmation and a safety
-  snapshot (tag `pre-restore`) of the current data first.
+  snapshot (tag `pre-restore`) of all of `BACKUP_ROOT` first, including what
+  `BACKUP_PATHS` and `EXCLUDE_PATHS` leave out.
 * **Silent failures.** The post-hook always runs and learns the outcome; missing
   hook scripts stop the start; failed runs are retried; notifications and
   metrics report what happened.

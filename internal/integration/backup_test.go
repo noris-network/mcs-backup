@@ -166,6 +166,42 @@ func TestBackupPathsAndExcludes(t *testing.T) {
 	}
 }
 
+// An exact restore in place also deletes what the backups leave out; the
+// safety snapshot must hold it, or it is gone for good.
+func TestSafetySnapshotHoldsWhatTheRestoreDeletes(t *testing.T) {
+	i := newInst(t, "BACKUP_PATHS=app", "EXCLUDE_PATHS=logs")
+	i.write("app/a.txt", "alpha\n")
+	i.write("app/logs/l.txt", "log\n")
+	i.write("other/o.txt", "outside BACKUP_PATHS\n")
+	i.start()
+	i.mustBackup("", false)
+
+	if r := i.restore(service.RestoreRequest{Snapshot: "latest", Confirm: "latest"}); r.Result != service.ResultSuccess {
+		t.Fatalf("restore: %s %s %s\n%s", r.Result, r.Message, r.Error, i.log)
+	}
+	if i.read("app/a.txt") != "alpha\n" {
+		t.Error("the restore did not restore app/a.txt")
+	}
+	var safety string
+	for _, s := range i.snapshots() {
+		if s.PreRestore {
+			safety = s.ID
+		}
+	}
+	if safety == "" {
+		t.Fatalf("no pre-restore snapshot: %+v", i.snapshots())
+	}
+	out := i.restic("ls", safety)
+	for _, rel := range []string{"app/logs/l.txt", "other/o.txt"} {
+		if i.exists(rel) {
+			t.Errorf("the exact restore left %s, which is not in the snapshot", rel)
+		}
+		if !strings.Contains(out, rel) {
+			t.Errorf("the restore deleted %s, but the safety snapshot lacks it:\n%s", rel, out)
+		}
+	}
+}
+
 func TestUnreadableFileGivesAWarningAndKeepsTheSnapshot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read every file")
