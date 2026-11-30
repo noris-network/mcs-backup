@@ -165,7 +165,7 @@ func (a *app) renderFiles(list service.FileList) {
 
 func (a *app) renderFind(res service.FindResult) {
 	if len(res.Versions) == 0 {
-		fmt.Fprintf(a.stdout, "Nothing found in %d %s.\n", res.Searched, plural(res.Searched, "snapshot"))
+		fmt.Fprintf(a.stdout, "Nothing found in %s.\n", present.Count(res.Searched, "snapshot"))
 		return
 	}
 	w := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
@@ -181,17 +181,9 @@ func (a *app) renderFind(res service.FindResult) {
 	if res.Truncated {
 		fmt.Fprintf(a.stdout, "Only the first %d matches are shown: narrow the pattern.\n", len(res.Versions))
 	}
-	fmt.Fprintf(a.stdout, "Searched %d %s. Restore with: mcs-backup restore <snapshot> --include <path>\n", res.Searched, plural(res.Searched, "snapshot"))
+	fmt.Fprintf(a.stdout, "Searched %s. Restore with: mcs-backup restore <snapshot> --include <path>\n", present.Count(res.Searched, "snapshot"))
 }
 
 func snapshotRef(r service.SnapshotRef) string {
 	return present.Short(r.ID) + " " + present.Stamp(r.Time)
-}
-
-// plural returns noun in the plural unless n is 1.
-func plural(n int, noun string) string {
-	if n == 1 {
-		return noun
-	}
-	return noun + "s"
 }

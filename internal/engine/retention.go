@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/noris-network/mcs-backup/v2/internal/present"
 	"github.com/noris-network/mcs-backup/v2/internal/restic"
 	"github.com/noris-network/mcs-backup/v2/internal/service"
 )
@@ -146,7 +147,7 @@ func (e *Engine) forgetPhase(ctx context.Context, repo *restic.Repo, name string
 			name, o.Removed, o.Total)
 		sink.logf("retention guard: holding back forget on the %s repository (%d of %d snapshots)", name, o.Removed, o.Total)
 	case o.Ran:
-		sink.logf("forget on the %s repository removed %d %s", name, o.Removed, plural(o.Removed, "snapshot"))
+		sink.logf("forget on the %s repository removed %s", name, present.Count(o.Removed, "snapshot"))
 	}
 }
 
@@ -231,12 +232,4 @@ func (e *Engine) Retention(ctx context.Context) (service.RetentionInfo, error) {
 	slices.SortFunc(info.Remove, func(a, b service.Snapshot) int { return a.Time.Compare(b.Time) })
 	info.Held = guardTrips(info.Total, remove, e.cfg.Backup.ForgetMaxDelete)
 	return info, nil
-}
-
-// plural returns noun in the plural unless n is 1.
-func plural(n int, noun string) string {
-	if n == 1 {
-		return noun
-	}
-	return noun + "s"
 }

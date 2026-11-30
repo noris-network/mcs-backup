@@ -423,10 +423,10 @@ func diffPaths(title string, s service.DiffSide) []string {
 	return lines
 }
 
-// plural returns noun in the plural unless n is 1.
 // Count says how many of a thing there are: "1 snapshot", "3 snapshots".
 func Count(n int, noun string) string { return fmt.Sprintf("%d %s", n, plural(n, noun)) }
 
+// plural returns noun in the plural unless n is 1.
 func plural(n int, noun string) string {
 	switch {
 	case n == 1:

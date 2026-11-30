@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/noris-network/mcs-backup/v2/internal/present"
 	"github.com/noris-network/mcs-backup/v2/internal/restic"
 	"github.com/noris-network/mcs-backup/v2/internal/service"
 )
@@ -106,8 +107,8 @@ func (e *Engine) backupPhases(ctx context.Context, req service.BackupRequest, si
 		return e.afterImplausible(ctx, verdict, res, sink)
 	}
 
-	res.Message = fmt.Sprintf("snapshot %s created: %d %s, %s processed", short(sum.SnapshotID),
-		sum.TotalFilesProcessed, plural(int(sum.TotalFilesProcessed), "file"), formatBytes(sum.TotalBytesProcessed))
+	res.Message = fmt.Sprintf("snapshot %s created: %s, %s processed", short(sum.SnapshotID),
+		present.Count(int(sum.TotalFilesProcessed), "file"), present.Bytes(sum.TotalBytesProcessed))
 
 	// forget
 	if !res.Suspicious {
@@ -213,9 +214,9 @@ func (e *Engine) runBackup(ctx context.Context, snaps []restic.Snapshot, origin 
 		sink.logf("snapshot %s saved", short(sum.SnapshotID))
 		sink.logf("files: %d new, %d changed, %d unmodified; directories: %d new, %d changed, %d unmodified",
 			sum.FilesNew, sum.FilesChanged, sum.FilesUnmodified, sum.DirsNew, sum.DirsChanged, sum.DirsUnmodified)
-		sink.logf("%s added to the repository (%s stored), %d %s and %s processed in %s",
-			formatBytes(sum.DataAdded), formatBytes(sum.DataAddedPacked),
-			sum.TotalFilesProcessed, plural(int(sum.TotalFilesProcessed), "file"), formatBytes(sum.TotalBytesProcessed),
+		sink.logf("%s added to the repository (%s stored), %s and %s processed in %s",
+			present.Bytes(sum.DataAdded), present.Bytes(sum.DataAddedPacked),
+			present.Count(int(sum.TotalFilesProcessed), "file"), present.Bytes(sum.TotalBytesProcessed),
 			time.Duration(sum.TotalDuration*float64(time.Second)).Round(time.Second))
 	}
 	return sum, err
@@ -299,7 +300,7 @@ func (e *Engine) plausibility(sum restic.BackupSummary, regular []restic.Snapsho
 					result: service.ResultSuspicious,
 					message: fmt.Sprintf("the backup is %.0f%% smaller than snapshot %s (%s instead of %s)",
 						100*(1-float64(sum.TotalBytesProcessed)/float64(base)), short(prev.ID),
-						formatBytes(sum.TotalBytesProcessed), formatBytes(base)),
+						present.Bytes(sum.TotalBytesProcessed), present.Bytes(base)),
 				}
 			}
 			break
@@ -420,17 +421,4 @@ func short(id string) string {
 		return id[:8]
 	}
 	return id
-}
-
-func formatBytes(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }

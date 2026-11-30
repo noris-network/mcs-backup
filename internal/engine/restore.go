@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/noris-network/mcs-backup/v2/internal/present"
 	"github.com/noris-network/mcs-backup/v2/internal/restic"
 	"github.com/noris-network/mcs-backup/v2/internal/service"
 )
@@ -176,7 +177,7 @@ func restoredMessage(plan restorePlan, sum restic.RestoreSummary) string {
 		msg += " to " + plan.Target
 	}
 	if sum.TotalFiles > 0 {
-		msg += fmt.Sprintf(": %s, %s", restoredCount(sum.FilesRestored), formatBytes(sum.BytesRestored))
+		msg += fmt.Sprintf(": %s, %s", restoredCount(sum.FilesRestored), present.Bytes(sum.BytesRestored))
 		if sum.FilesSkipped > 0 {
 			msg += fmt.Sprintf(", %d unchanged", sum.FilesSkipped)
 		}
@@ -260,7 +261,7 @@ func (e *Engine) checkSpace(ctx context.Context, p *restorePlan) {
 	if p.NeedBytes > free {
 		p.SpaceWarning = true
 		p.Warnings = append(p.Warnings, fmt.Sprintf("the restore needs about %s more space but only %s are free",
-			formatBytes(p.NeedBytes), formatBytes(free)))
+			present.Bytes(p.NeedBytes), present.Bytes(free)))
 	}
 }
 
@@ -357,7 +358,7 @@ func (e *Engine) restorePhases(ctx context.Context, req service.RestoreRequest, 
 	}
 	if plan.SpaceWarning && !req.IgnoreSpaceWarning {
 		return false, fmt.Errorf("not enough free space: %s needed, %s free (override to restore anyway)",
-			formatBytes(plan.NeedBytes), formatBytes(plan.FreeBytes))
+			present.Bytes(plan.NeedBytes), present.Bytes(plan.FreeBytes))
 	}
 
 	if script := e.cfg.Hooks.PreRestore; script != "" {

@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/noris-network/mcs-backup/v2/internal/present"
 	"github.com/noris-network/mcs-backup/v2/internal/restic"
 	"github.com/noris-network/mcs-backup/v2/internal/service"
 )
@@ -229,7 +230,7 @@ func (e *Engine) verifyFiles(ctx context.Context, repo *restic.Repo, snap restic
 	if free, err := freeBytes(sandbox); err == nil && int64(float64(need)*spaceReserve) > free {
 		rr.Result = service.ResultFailure
 		rr.Message = "the restore test could not run"
-		rr.Error = fmt.Sprintf("not enough space for the restore test: %s needed, %s free in %s", formatBytes(need), formatBytes(free), base)
+		rr.Error = fmt.Sprintf("not enough space for the restore test: %s needed, %s free in %s", present.Bytes(need), present.Bytes(free), base)
 		return rr
 	}
 
@@ -267,7 +268,7 @@ func (e *Engine) verifyFiles(ctx context.Context, repo *restic.Repo, snap restic
 			return fail(err, "the verify script rejected the restored data")
 		}
 	}
-	what := fmt.Sprintf("%d %s", rr.Files, plural(rr.Files, "file"))
+	what := present.Count(rr.Files, "file")
 	if mode == VerifyFull {
 		what = restoredCount(int64(rr.Files)) // restic counts the directories as well
 	}
