@@ -68,7 +68,8 @@ runs is rejected with the name of the running one.
 
 ## Command line for scripts
 
-All client commands accept `--json` and print the same structures as the API.
+All client commands accept `--json` and print the same structures as the API;
+`cancel` and `notify test`, whose API call returns nothing, print nothing.
 Exit codes are fixed:
 
 | Code | Meaning |

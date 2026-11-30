@@ -74,7 +74,7 @@ Storage), as in 1.x, if the credentials may create it; without that right the se
 | `BACKUP_PATHS` | `.` | Colon separated list of paths relative to `BACKUP_ROOT`. |
 | `EXCLUDE_PATHS` | – | Colon separated list of patterns, passed to `--exclude`. |
 | `MCS_BACKUP_HOST` | `mcs-backup` | Host name stored in snapshots. Retention only ever touches snapshots of this host (and 1.x snapshots with host `dummy`). **Instances that share a repository need different values.** |
-| `RETENTION_POLICY` | – (required unless `APPEND_ONLY`; the image sets `{"weekly":8,"daily":7,"last":10}`) | JSON object with the `forget` keep options, e.g. `{"daily":7,"weekly":8,"monthly":12}`. Snapshots tagged `keep` are never forgotten. |
+| `RETENTION_POLICY` | – (required unless `APPEND_ONLY`; the image sets `{"weekly":8,"daily":7,"last":10}`) | JSON object with the `forget` keep options, e.g. `{"daily":7,"weekly":8,"monthly":12}`. Snapshots tagged `keep` are never forgotten. The policy applies to each set of backup paths on its own: after a change of `BACKUP_PATHS` the snapshots of the old paths keep as many as the policy allows, and so do the safety snapshots of in-place restores unless `BACKUP_PATHS` is `.`. |
 | `RESTIC_BACKUP_ARGS` | – | Additional arguments for `restic backup`, e.g. `--one-file-system --limit-upload 2000`. |
 | `RESTIC_FORGET_ARGS`, `RESTIC_PRUNE_ARGS`, `RESTIC_CHECK_ARGS`, `RESTIC_RESTORE_ARGS` | – | Additional arguments for the other operations, e.g. `RESTIC_CHECK_ARGS=--read-data-subset=2%`. Flags that mcs-backup sets itself are refused, for `forget` also the `--keep-*` flags of `RETENTION_POLICY`; `--keep-within*` adds to the policy. |
 
@@ -92,7 +92,7 @@ switches the schedule off.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CRON_SCHEDULE` | – (no scheduled backups) | When backups run. |
-| `CRON_SCHEDULE_FILE` | – | File with the expression, re-read when it changes. Not together with `CRON_SCHEDULE`. |
+| `CRON_SCHEDULE_FILE` | – | File with the expression, re-read when it changes. Not together with a non-empty `CRON_SCHEDULE`; an empty one leaves the schedule to the file. |
 | `PRUNE_SCHEDULE` | `0 3 * * 0` | When `prune` runs (also on the secondary repository). `mcs-backup prune` starts one now. |
 | `CHECK_SCHEDULE` | `0 4 1 * *` | When `check` runs. `mcs-backup check` starts one now. |
 | `VERIFY_SCHEDULE` | `0 5 * * 6` | When the [restore test](#restore-test) runs. |
