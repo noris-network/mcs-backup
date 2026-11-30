@@ -268,6 +268,23 @@ func TestRetentionIsNoLongerHeldOnceNothingIsDue(t *testing.T) {
 		if st := backup(); !st.ForgetHeld {
 			t.Error("a failed forget released the held retention")
 		}
+		stop()
+
+		// a restart keeps it: only the next backup works the retention out again
+		d = newTestDaemon(t, func(f *fakeEngine) {
+			f.backup = func(context.Context, service.BackupRequest, engine.Sink) engine.BackupResult {
+				return engine.BackupResult{Result: service.ResultSuccess, Snapshot: "new1", Forget: forget}
+			}
+		}, "MCS_BACKUP_STATE_DIR="+d.stateDir)
+		ctx, stop = start(t, d)
+		synctest.Wait()
+		if st, _ := d.Status(ctx); !st.ForgetHeld || !hasWarning(st, "forget_held") {
+			t.Errorf("status after a restart = %+v", st)
+		}
+		if body := scrape(t, d.Daemon); !strings.Contains(body, "mcsbackup_forget_held 1") {
+			t.Errorf("metric after a restart: %s", grep(body, "mcsbackup_forget_held"))
+		}
+
 		// the snapshots were marked to be kept: nothing is due any more
 		forget = engine.ForgetOutcome{Total: 13}
 		if st := backup(); st.ForgetHeld {
