@@ -337,7 +337,7 @@ func TestRestore(t *testing.T) {
 	f.On(t, "restore", resticfake.Response{Stdout: `{"message_type":"status","percent_done":0.5,"total_files":5,"files_restored":2}` + "\n" + fixture(t, "restore.jsonl")})
 	var progress []RestoreStatus
 	sum, err := newRepo(t, f).Restore(t.Context(), RestoreOptions{
-		Snapshot: "abc", Target: "/mnt", Includes: []string{"/a", "/b"}, IncludeFile: "/tmp/list", Delete: true, Verify: true,
+		Snapshot: "abc", Target: "/mnt", Includes: []string{"/a", "/b", `/x[1]/q?/*\$HOME`, "/latin1-\xe9*"}, IncludeFile: "/tmp/list", Delete: true, Verify: true,
 		Extra: []string{"--sparse"},
 	}, func(s RestoreStatus) { progress = append(progress, s) })
 	if err != nil || sum.FilesRestored != 5 || sum.BytesRestored != 14 || sum.TotalFiles != 5 {
@@ -347,7 +347,7 @@ func TestRestore(t *testing.T) {
 		t.Errorf("progress = %+v", progress)
 	}
 	want := []string{"restore", "--json", "--target", "/mnt", "--delete", "--verify",
-		"--include", "/a", "--include", "/b", "--include-file", "/tmp/list", "--sparse", "--", "abc"}
+		"--include", "/a", "--include", "/b", "--include", `/x\[1]/q\?/\*\\$HOME`, "--include", "/latin1-\xe9\\*", "--include-file", "/tmp/list", "--sparse", "--", "abc"}
 	if got := f.CallsTo(t, "restore")[0]; !slices.Equal(got, want) {
 		t.Errorf("args =\n %q\nwant\n %q", got, want)
 	}

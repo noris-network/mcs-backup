@@ -5,13 +5,15 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"strings"
 )
 
 // RestoreOptions describes one restore run.
 type RestoreOptions struct {
 	Snapshot string
 	Target   string
-	// Includes restricts the restore to these paths.
+	// Includes restricts the restore to these paths. They are paths, not
+	// patterns: a file named x[1] means only that file.
 	Includes []string
 	// IncludeFile names a file that lists the paths to restore, one per line.
 	IncludeFile string
@@ -28,6 +30,20 @@ type RestoreOptions struct {
 	Extra  []string
 }
 
+// literalPattern escapes what restic's pattern matcher gives a meaning to, so
+// that a path matches only itself. On the command line restic does not expand
+// $, unlike in an include file. It works on bytes: a name need not be UTF-8.
+func literalPattern(path string) string {
+	var b strings.Builder
+	for i := range len(path) {
+		if strings.IndexByte(`\*?[`, path[i]) >= 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(path[i])
+	}
+	return b.String()
+}
+
 func (o RestoreOptions) args() []string {
 	args := []string{"restore", "--json", "--target", o.Target}
 	if o.Delete {
@@ -40,7 +56,7 @@ func (o RestoreOptions) args() []string {
 		args = append(args, "--dry-run", "--verbose=2", "--no-lock")
 	}
 	for _, p := range o.Includes {
-		args = append(args, "--include", p)
+		args = append(args, "--include", literalPattern(p))
 	}
 	if o.IncludeFile != "" {
 		args = append(args, "--include-file", o.IncludeFile)

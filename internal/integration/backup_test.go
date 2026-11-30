@@ -144,6 +144,31 @@ func TestRestoreIncludeIsNoFlag(t *testing.T) {
 	}
 }
 
+// An include is a path: restic would read x[1] as a pattern that matches x1.
+func TestRestoreIncludeIsNoPattern(t *testing.T) {
+	i := newInst(t)
+	for _, name := range []string{"x[1]", "x1", "q?", "qq", "st*r", "stXr", `b\c`, "bc"} {
+		i.write("d/"+name, name+"\n")
+	}
+	i.start()
+	i.mustBackup("", false)
+
+	for _, name := range []string{"x[1]", "q?", "st*r", `b\c`} {
+		target := filepath.Join(i.home, "out", name)
+		if r := i.restore(service.RestoreRequest{Snapshot: "latest", Target: target, Includes: []string{"/d/" + name}}); r.Result != service.ResultSuccess {
+			t.Fatalf("restore of %s: %s %s\n%s", name, r.Result, r.Error, i.log)
+		}
+		entries, err := os.ReadDir(filepath.Join(target, "d"))
+		if err != nil || len(entries) != 1 || entries[0].Name() != name {
+			t.Errorf("restore of %s gave %v, %v", name, entries, err)
+			continue
+		}
+		if got := fileContent(t, filepath.Join(target, "d", name)); got != name+"\n" {
+			t.Errorf("%s holds %q", name, got)
+		}
+	}
+}
+
 func TestBackupPathsAndExcludes(t *testing.T) {
 	i := newInst(t, "BACKUP_PATHS=keep:also", "EXCLUDE_PATHS=keep/tmp")
 	i.write("keep/a.txt", "a")
