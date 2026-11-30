@@ -183,10 +183,11 @@ func (d *Daemon) finishBackup(r *running, req service.BackupRequest, attempt int
 }
 
 // worked reports whether the retention of a repository was worked out in a
-// backup, which it is not in an append-only one, after a suspicious backup or
-// when the step failed.
+// backup, which it is not after a suspicious backup or when the step failed.
+// An append-only repository has no retention to work out.
 func worked(o engine.ForgetOutcome, appendOnly bool) bool {
-	return !appendOnly && o.Total > 0 && o.Error == ""
+	// an append-only repository never forgets: there is nothing to work out
+	return appendOnly || o.Total > 0 && o.Error == ""
 }
 
 // notifyRun sends the notification for a final result. A run that will be

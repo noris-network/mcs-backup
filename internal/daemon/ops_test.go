@@ -294,6 +294,39 @@ func TestRetentionIsNoLongerHeldOnceNothingIsDue(t *testing.T) {
 	})
 }
 
+// An append-only copy never forgets: it must not keep the held retention of
+// the main repository from being released.
+func TestRetentionHeldIsReleasedWithAnAppendOnlyCopy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		forget := engine.ForgetOutcome{Held: true, Removed: 4, Total: 12}
+		d := newTestDaemon(t, func(f *fakeEngine) {
+			f.hasSecond = true
+			f.backup = func(context.Context, service.BackupRequest, engine.Sink) engine.BackupResult {
+				return engine.BackupResult{Result: service.ResultSuccess, Snapshot: "new1", Forget: forget}
+			}
+		}, "COPY_REPOSITORY=/second", "COPY_PASSWORD=pw2", "COPY_APPEND_ONLY=true")
+		ctx, stop := start(t, d)
+		defer stop()
+		synctest.Wait()
+		backup := func() service.Status {
+			t.Helper()
+			if _, err := d.StartBackup(ctx, service.BackupRequest{}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			st, _ := d.Status(ctx)
+			return st
+		}
+		if st := backup(); !st.ForgetHeld {
+			t.Fatalf("status = %+v", st)
+		}
+		forget = engine.ForgetOutcome{Total: 13}
+		if st := backup(); st.ForgetHeld {
+			t.Error("the append-only copy keeps the retention held although the main repository has nothing to remove")
+		}
+	})
+}
+
 func TestAppendOnlySuspiciousBackupIsReportedUntilAPlausibleOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		result := engine.BackupResult{Result: service.ResultSuspicious, Snapshot: "small1", Suspicious: true}
