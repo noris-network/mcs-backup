@@ -16,6 +16,8 @@ func TestNewLogger(t *testing.T) {
 		{"default", nil, true, false},
 		{"text", map[string]string{"MCS_BACKUP_LOG_FORMAT": "text"}, false, false},
 		{"debug", map[string]string{"MCS_BACKUP_DEBUG": "true"}, true, true},
+		{"debug as config check reads it", map[string]string{"MCS_BACKUP_DEBUG": "1"}, true, true},
+		{"no debug", map[string]string{"MCS_BACKUP_DEBUG": "false"}, true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

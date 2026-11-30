@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/goccy/go-yaml"
 )
@@ -21,6 +23,24 @@ func parseEnviron(environ []string) map[string]string {
 		}
 	}
 	return env
+}
+
+// Getenv returns a lookup of the variables in environ, completed by the YAML
+// file that MCS_BACKUP_CONFIG names, as Load sees them: the CLI and the logger
+// find the socket and the log settings there too. The file is read on first
+// use; if it cannot be read, environ alone counts, and serve reports why.
+func Getenv(environ []string) func(string) string {
+	merged := sync.OnceValue(func() map[string]string {
+		env := parseEnviron(environ)
+		if path := env["MCS_BACKUP_CONFIG"]; path != "" {
+			withFile := maps.Clone(env)
+			if mergeFile(withFile, path) == nil {
+				return withFile
+			}
+		}
+		return env
+	})
+	return func(key string) string { return merged()[key] }
 }
 
 // mergeFile adds the settings from the YAML file at path to env. Keys are the

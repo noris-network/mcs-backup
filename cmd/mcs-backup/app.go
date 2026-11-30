@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/noris-network/mcs-backup/v2/internal/api"
+	"github.com/noris-network/mcs-backup/v2/internal/config"
 	"github.com/noris-network/mcs-backup/v2/internal/service"
 )
 
@@ -85,7 +86,7 @@ type app struct {
 // newApp returns the app for the real process.
 func newApp() *app {
 	return &app{
-		stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin, getenv: os.Getenv, environ: os.Environ,
+		stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin, getenv: config.Getenv(os.Environ()), environ: os.Environ,
 		interactive: isTerminal(os.Stdin), now: time.Now, poll: 2 * time.Second,
 		dial: func(socket string) service.Service {
 			return api.NewClient(socket, service.SourceCLI)

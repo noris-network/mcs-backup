@@ -3,14 +3,16 @@ package main
 import (
 	"io"
 	"log/slog"
+	"strconv"
 )
 
 // newLogger builds the process logger. Logs are JSON by default;
 // MCS_BACKUP_LOG_FORMAT=text selects a human readable format and
-// MCS_BACKUP_DEBUG=true enables debug level.
+// MCS_BACKUP_DEBUG enables debug level (any true value, as config check reads
+// it).
 func newLogger(w io.Writer, getenv func(string) string) *slog.Logger {
 	opts := &slog.HandlerOptions{Level: slog.LevelInfo}
-	if getenv("MCS_BACKUP_DEBUG") == "true" {
+	if debug, _ := strconv.ParseBool(getenv("MCS_BACKUP_DEBUG")); debug {
 		opts.Level = slog.LevelDebug
 	}
 	if getenv("MCS_BACKUP_LOG_FORMAT") == "text" {

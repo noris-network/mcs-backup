@@ -397,6 +397,37 @@ METRICS_LABELS:
 	wantErr(t, err, "MCS_BACKUP_CONFIG")
 }
 
+// The CLI and the logger read the client settings through Getenv: the socket
+// in the file must be the one the service listens on.
+func TestGetenvReadsTheConfigFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("MCS_BACKUP_SOCKET: /run/from-file.sock\nMCS_BACKUP_DEBUG: true\nMCS_BACKUP_LOG_FORMAT: text\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	getenv := Getenv([]string{"MCS_BACKUP_CONFIG=" + file, "MCS_BACKUP_LOG_FORMAT=json", "HOME=/home/x"})
+	for key, want := range map[string]string{
+		"MCS_BACKUP_SOCKET": "/run/from-file.sock", "MCS_BACKUP_DEBUG": "true",
+		"MCS_BACKUP_LOG_FORMAT": "json", "HOME": "/home/x", "UNSET": "",
+	} {
+		if got := getenv(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if c := mustLoad(t, []string{"MCS_BACKUP_CONFIG=" + file, "RESTIC_REPOSITORY=/r", "RESTIC_PASSWORD=x", `RETENTION_POLICY={"last":1}`, "BACKUP_ROOT=" + t.TempDir()}); c.Server.Socket != getenv("MCS_BACKUP_SOCKET") {
+		t.Errorf("serve listens on %q, the CLI looks at %q", c.Server.Socket, getenv("MCS_BACKUP_SOCKET"))
+	}
+
+	// a broken file leaves the environment: serve reports the problem
+	broken := filepath.Join(t.TempDir(), "broken.yaml")
+	if err := os.WriteFile(broken, []byte("MCS_BACKUP_SOCKET: [unclosed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	getenv = Getenv([]string{"MCS_BACKUP_CONFIG=" + broken, "HOME=/home/x"})
+	if getenv("HOME") != "/home/x" || getenv("MCS_BACKUP_SOCKET") != "" {
+		t.Errorf("broken file: HOME = %q, socket = %q", getenv("HOME"), getenv("MCS_BACKUP_SOCKET"))
+	}
+}
+
 func TestEnviron(t *testing.T) {
 	c := mustLoad(t, testEnv(t,
 		"AWS_ACCESS_KEY_ID=key", "MCS_BACKUP_WEB_TOKEN=token",

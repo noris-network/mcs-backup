@@ -3,7 +3,9 @@
 mcs-backup is configured with environment variables. Optionally the same
 settings can be given in a YAML file (`MCS_BACKUP_CONFIG=/etc/mcs-backup.yaml`).
 Precedence: **environment > YAML file > defaults**. A variable that is set, even
-to an empty string, wins over the file.
+to an empty string, wins over the file. The CLI, TUI and MCP server read the
+file as well when `MCS_BACKUP_CONFIG` is in their environment, so that they find
+the socket and the log settings that `serve` uses.
 
 `mcs-backup config check` prints the effective configuration with all defaults
 and reports every problem at once; `mcs-backup info` (= `config check --connect`)
