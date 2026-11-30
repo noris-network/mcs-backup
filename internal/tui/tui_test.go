@@ -574,6 +574,17 @@ func TestForgetPreviewAndApproval(t *testing.T) {
 	}
 }
 
+func TestForgetPreviewPausedBySuspiciousSnapshot(t *testing.T) {
+	r := healthy(newRig(t))
+	r.fake.RetentionFn = func(context.Context) (service.RetentionInfo, error) {
+		return service.RetentionInfo{Policy: "the last 1 snapshots", Hosts: []string{"app"}, Total: 3, PausedBy: "cccccccc11112222"}, nil
+	}
+	r.load()
+	r.press("2", "f")
+	r.wantScreen("Forget is paused: snapshot cccccccc is tagged suspicious", "accept it with a on the")
+	r.wantNoScreen("would remove")
+}
+
 func TestLockColumnsFitAPodName(t *testing.T) {
 	r := healthy(newRig(t))
 	r.fake.LocksFn = func(context.Context) ([]service.Lock, error) {

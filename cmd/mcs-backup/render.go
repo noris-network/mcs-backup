@@ -70,6 +70,11 @@ func (a *app) renderRetention(r service.RetentionInfo) {
 		fmt.Fprintf(a.stdout, " (%s of other hosts %s never touched)", present.Count(r.Foreign, "snapshot"), map[bool]string{true: "is", false: "are"}[r.Foreign == 1])
 	}
 	fmt.Fprintln(a.stdout)
+	if r.PausedBy != "" {
+		id := present.Short(r.PausedBy)
+		fmt.Fprintf(a.stdout, "Forget is paused: snapshot %s is tagged suspicious. Check it, then accept it with mcs-backup acknowledge %s.\n", id, id)
+		return
+	}
 	if len(r.Remove) == 0 {
 		fmt.Fprintln(a.stdout, "The next forget would remove nothing.")
 		return

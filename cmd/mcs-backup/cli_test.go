@@ -606,6 +606,14 @@ func TestForgetPreview(t *testing.T) {
 	if c.run("forget"); !strings.Contains(c.out(), "append-only") {
 		t.Errorf("output = %q", c.out())
 	}
+
+	c.fake.RetentionFn = func(context.Context) (service.RetentionInfo, error) {
+		return service.RetentionInfo{Policy: "the last 10 snapshots", Hosts: []string{"me"}, Total: 4, PausedBy: "cccccccc11112222"}, nil
+	}
+	if c.run("forget"); !strings.Contains(c.out(), "Forget is paused: snapshot cccccccc is tagged suspicious") ||
+		!strings.Contains(c.out(), "mcs-backup acknowledge cccccccc") || strings.Contains(c.out(), "would remove") {
+		t.Errorf("output = %q", c.out())
+	}
 }
 
 func TestLocksAndLog(t *testing.T) {

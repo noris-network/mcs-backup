@@ -117,3 +117,45 @@ func TestShrunkBackupIsSuspiciousUntilAcknowledged(t *testing.T) {
 		t.Errorf("suspicious snapshots left = %d, want 1", suspicious)
 	}
 }
+
+// A plausible backup after a suspicious one must not let the retention remove
+// the last good snapshot: forget waits until the suspicious one is acknowledged.
+func TestSuspiciousSnapshotPausesTheRetentionUntilAcknowledged(t *testing.T) {
+	i := newInst(t, `RETENTION_POLICY={"last":1}`, "FORGET_MAX_DELETE=100%")
+	i.write("big.bin", strings.Repeat("x", 300_000))
+	i.start()
+	i.mustBackup("good", false)
+
+	i.remove("big.bin")
+	i.write("small.txt", "tiny")
+	if res := i.backup("shrunk", false); res.Result != service.ResultSuspicious {
+		t.Fatalf("result = %s (%s %s), want suspicious", res.Result, res.Message, res.Error)
+	}
+	i.write("big.bin", strings.Repeat("y", 300_000))
+	i.mustBackup("plausible again", false)
+	if n := len(i.snapshots()); n != 3 {
+		t.Fatalf("snapshots = %d, want 3: forget is paused while a snapshot is suspicious", n)
+	}
+	info, err := i.d.Retention(i.ctx())
+	if err != nil || info.PausedBy == "" {
+		t.Fatalf("retention = %+v, %v: the preview must say that forget is paused", info, err)
+	}
+	op, err := i.d.ApproveForget(i.ctx(), service.ConfirmForget)
+	if err != nil {
+		t.Fatalf("ApproveForget: %v", err)
+	}
+	if run := i.finish(op); run.Result != service.ResultFailure || !strings.Contains(run.Error, "tagged suspicious") {
+		t.Errorf("approve-forget while paused = %+v", run)
+	}
+	if n := len(i.snapshots()); n != 3 {
+		t.Fatalf("snapshots = %d after approve-forget, want 3", n)
+	}
+
+	if _, err := i.d.Acknowledge(i.ctx(), info.PausedBy, service.ConfirmAcknowledge); err != nil {
+		t.Fatalf("Acknowledge: %v", err)
+	}
+	i.mustBackup("after acknowledge", false)
+	if n := len(i.snapshots()); n != 1 {
+		t.Errorf("snapshots = %d, want 1: the retention applies again", n)
+	}
+}

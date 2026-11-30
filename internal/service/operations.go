@@ -269,6 +269,9 @@ type RetentionInfo struct {
 	Remove []Snapshot `json:"remove,omitempty"`
 	// Held is set if the retention guard would hold back this forget.
 	Held bool `json:"held"`
+	// PausedBy is the snapshot tagged suspicious that pauses forget until it
+	// is acknowledged; Remove and Held are not worked out then.
+	PausedBy string `json:"paused_by,omitempty"`
 	// AppendOnly: nothing is ever forgotten.
 	AppendOnly bool `json:"append_only"`
 }

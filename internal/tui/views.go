@@ -556,6 +556,10 @@ func (m *Model) forgetPage() string {
 		applies += fmt.Sprintf(" (%s of other hosts %s never touched)", present.Count(r.Foreign, "snapshot"), map[bool]string{true: "is", false: "are"}[r.Foreign == 1])
 	}
 	b.WriteString(wrap(applies, m.width) + "\n\n")
+	if r.PausedBy != "" {
+		b.WriteString(styleWarn.Render(wrap("Forget is paused: snapshot "+present.Short(r.PausedBy)+" is tagged suspicious. Check it, then accept it with a on the snapshots page.", m.width)))
+		return b.String()
+	}
 	if len(r.Remove) == 0 {
 		b.WriteString("The next forget would remove nothing.")
 		return b.String()

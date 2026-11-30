@@ -243,7 +243,7 @@ func (s *Server) registerDestructive() {
 
 		mcp.AddTool(s.srv, &mcp.Tool{
 			Name:        "approve_forget",
-			Description: "DESTRUCTIVE. Run the forget that the retention guard held back because it would delete many snapshots. Check get_retention for what would be deleted. The snapshots are gone for good afterwards. confirm must be the word forget.",
+			Description: "DESTRUCTIVE. Run the forget that the retention guard held back because it would delete many snapshots. Check get_retention for what would be deleted. The snapshots are gone for good afterwards. It is refused while a snapshot tagged suspicious pauses the retention. confirm must be the word forget.",
 			Annotations: destructive,
 		}, func(c context.Context, _ *mcp.CallToolRequest, in confirmIn) (*mcp.CallToolResult, any, error) {
 			op, err := s.svc.ApproveForget(ctx(c), in.Confirm)

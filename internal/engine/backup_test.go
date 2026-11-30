@@ -547,6 +547,65 @@ func TestBackupSuspiciousIsStillCopied(t *testing.T) {
 	}
 }
 
+// A suspicious snapshot of an earlier run pauses the retention until it is
+// acknowledged: a later plausible backup must not let the policy remove the
+// last good snapshot in favor of it.
+func TestSuspiciousSnapshotPausesTheRetentionOfLaterRuns(t *testing.T) {
+	r := newRig(t, true, `RETENTION_POLICY={"last":1}`)
+	good := snap("good1", "me", 2*time.Hour, 5, 1000, rootPaths(r))
+	sus := snap("sus1", "me", time.Hour, 1, 100, rootPaths(r), service.TagApp, service.TagSuspicious)
+	r.main.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t, good, sus)})
+	r.main.On(t, "backup", resticfake.Response{Stdout: summaryLine("new1", 5, 1000)})
+	r.second.On(t, "copy", resticfake.Response{})
+	r.second.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t, good)})
+
+	res := r.e.Backup(t.Context(), service.BackupRequest{}, r.sink())
+	if res.Result != service.ResultSuccess || res.Forget.PausedBy != "sus1" || res.Forget.Ran || res.Forget.Held {
+		t.Fatalf("result = %+v", res)
+	}
+	if calls := r.main.CallsTo(t, "forget"); len(calls) != 0 {
+		t.Errorf("forget calls = %q: not even the preview may run", calls)
+	}
+	if calls := r.second.CallsTo(t, "forget"); len(calls) != 0 || res.Copy == nil || res.Copy.Result != service.ResultSuccess {
+		t.Errorf("the copy is made but not forgotten: forget calls = %q, copy = %+v", calls, res.Copy)
+	}
+	if log := r.logText(); !strings.Contains(log, "snapshot sus1 is tagged suspicious: forget is paused until it is acknowledged") {
+		t.Errorf("log:\n%s", log)
+	}
+
+	approved := r.e.ApproveForget(t.Context(), r.sink())
+	if approved.Result != service.ResultFailure || !strings.Contains(approved.Error, "sus1 is tagged suspicious") || approved.Second != nil {
+		t.Fatalf("approve = %+v: an approval is for the guard, not for a suspicious snapshot", approved)
+	}
+	if len(r.main.CallsTo(t, "forget")) != 0 || len(r.second.CallsTo(t, "forget")) != 0 {
+		t.Error("an approval while paused must not forget anything")
+	}
+
+	info, err := r.e.Retention(t.Context())
+	if err != nil || info.PausedBy != "sus1" || info.Total != 2 || info.Held || len(info.Remove) != 0 {
+		t.Errorf("retention = %+v, %v", info, err)
+	}
+}
+
+func TestSuspiciousSnapshotOnlyInTheCopyPausesItsRetention(t *testing.T) {
+	r := newRig(t, true)
+	good := snap("good1", "me", 2*time.Hour, 5, 1000, rootPaths(r))
+	r.main.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t, good)})
+	r.main.On(t, "backup", resticfake.Response{Stdout: summaryLine("new1", 5, 1000)})
+	r.main.On(t, "forget", resticfake.Response{Stdout: forgetJSON(t, 2, 0)})
+	r.second.On(t, "copy", resticfake.Response{})
+	r.second.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t, good,
+		snap("sus1", "me", time.Hour, 1, 100, rootPaths(r), service.TagSuspicious))})
+
+	res := r.e.Backup(t.Context(), service.BackupRequest{}, r.sink())
+	if res.Result != service.ResultSuccess || res.Forget.PausedBy != "" || res.CopyForget.PausedBy != "sus1" {
+		t.Fatalf("result = %+v", res)
+	}
+	if calls := r.second.CallsTo(t, "forget"); len(calls) != 0 {
+		t.Errorf("forget calls on the copy = %q", calls)
+	}
+}
+
 func TestBackupCancelAndTimeout(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "hooks.log")
 	post := script(t, `echo "post $MCS_BACKUP_RESULT" >> "$HOOKLOG"`)

@@ -41,7 +41,7 @@ func (s *Server) registerRead() {
 
 	mcp.AddTool(s.srv, &mcp.Tool{
 		Name:        "get_retention",
-		Description: "The retention policy in plain words and which snapshots the next forget would delete. Shows whether the retention guard holds the forget back because it would delete too much.",
+		Description: "The retention policy in plain words and which snapshots the next forget would delete. Shows whether the retention guard holds the forget back because it would delete too much, or whether a snapshot tagged suspicious pauses it (paused_by) until it is acknowledged.",
 		Annotations: readOnly,
 	}, func(c context.Context, _ *mcp.CallToolRequest, _ none) (*mcp.CallToolResult, any, error) {
 		r, err := s.svc.Retention(ctx(c))

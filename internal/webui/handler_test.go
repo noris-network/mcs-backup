@@ -370,6 +370,18 @@ func TestSnapshotsPageEscapesAndActs(t *testing.T) {
 	if strings.Contains(page.body, "<b>x</b>") {
 		t.Error("a note was not escaped")
 	}
+
+	s.fake.RetentionFn = func(context.Context) (service.RetentionInfo, error) {
+		return service.RetentionInfo{Policy: "the last 1 snapshots", Hosts: []string{"app"}, Total: 2, PausedBy: "cccccccc11112222"}, nil
+	}
+	paused := s.do("GET", "/snapshots", nil)
+	paused.want(t, http.StatusOK, "Forget is paused: snapshot <code>cccccccc</code> is tagged suspicious")
+	if strings.Contains(paused.body, "would remove") {
+		t.Error("a paused forget shows no removals")
+	}
+	s.fake.RetentionFn = func(context.Context) (service.RetentionInfo, error) {
+		return service.RetentionInfo{Policy: "the last 1 snapshots", Hosts: []string{"app"}, Total: 2, Foreign: 1, Held: true, Remove: []service.Snapshot{{ShortID: "aaaaaaaa", Time: t0.Add(-48 * time.Hour)}}}, nil
+	}
 	if i, j := strings.Index(page.body, "bbbbbbbb"), strings.Index(page.body, "aaaaaaaa"); i > j {
 		t.Error("the newest snapshot should come first")
 	}

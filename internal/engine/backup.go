@@ -357,7 +357,7 @@ func (e *Engine) copyPhase(ctx context.Context, res *BackupResult, sink Sink) {
 		res.warn("copy to the secondary repository failed: %v", err)
 		return
 	}
-	if !res.Suspicious {
+	if !res.Suspicious && res.Forget.PausedBy == "" {
 		e.forgetPhase(ctx, e.second, "copy", e.cfg.Copy.AppendOnly, &res.CopyForget, res, sink)
 	}
 }

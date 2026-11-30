@@ -19,8 +19,29 @@ type ForgetOutcome struct {
 	// Total is the number of snapshots of this instance.
 	Total int `json:"total"`
 	// Removed is the number of snapshots forgotten, or, if Held, that would be.
-	Removed int    `json:"removed"`
-	Error   string `json:"error,omitempty"`
+	Removed int `json:"removed"`
+	// PausedBy is the snapshot tagged suspicious that pauses forget until it
+	// is acknowledged.
+	PausedBy string `json:"paused_by,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// suspiciousSnapshot returns the newest of the own snapshots that is tagged
+// suspicious. It pauses the retention until it is acknowledged: the policy
+// counts it like any other snapshot and could remove the last good ones in its
+// favor.
+func suspiciousSnapshot(own []restic.Snapshot) string {
+	for _, s := range slices.Backward(own) {
+		if s.HasTag(service.TagSuspicious) {
+			return s.ID
+		}
+	}
+	return ""
+}
+
+// pausedMessage tells why forget does not run.
+func pausedMessage(id string) string {
+	return fmt.Sprintf("snapshot %s is tagged suspicious: forget is paused until it is acknowledged", short(id))
 }
 
 // guardTrips reports whether forgetting remove of total snapshots is so
@@ -60,6 +81,9 @@ func (e *Engine) forget(ctx context.Context, repo *restic.Repo, appendOnly bool,
 		return out, fmt.Errorf("list snapshots: %w", err)
 	}
 	opts := e.forgetOptions(snaps)
+	if out.PausedBy = suspiciousSnapshot(service.Own(snaps, opts.Hosts)); out.PausedBy != "" {
+		return out, nil
+	}
 
 	if !force {
 		dry := opts
@@ -114,6 +138,9 @@ func (e *Engine) forgetPhase(ctx context.Context, repo *restic.Repo, name string
 		out.Error = err.Error()
 		res.warn("forget on the %s repository failed: %v", name, err)
 		sink.logf("forget on the %s repository failed: %v", name, err)
+	case o.PausedBy != "":
+		// no warning: the status and the metric report the snapshot until then
+		sink.logf("%s (%s repository)", pausedMessage(o.PausedBy), name)
 	case o.Held:
 		res.warn("forget on the %s repository is held back: it would remove %d of %d snapshots, approve it if that is intended",
 			name, o.Removed, o.Total)
@@ -141,14 +168,21 @@ func (e *Engine) ApproveForget(ctx context.Context, sink Sink) ApproveResult {
 	}
 	var errs []error
 	var err error
-	if res.Main, err = e.forget(ctx, e.main, e.cfg.AppendOnly, true, sink); err != nil {
+	if res.Main, err = e.forget(ctx, e.main, e.cfg.AppendOnly, true, sink); err == nil && res.Main.PausedBy != "" {
+		// the approval is for the guard, not for a suspicious snapshot
+		err = errors.New(pausedMessage(res.Main.PausedBy))
+	}
+	if err != nil {
 		sink.logf("forget on the main repository failed: %v", err)
 		res.Main.Error = err.Error()
 		errs = append(errs, fmt.Errorf("main repository: %w", err))
 	}
-	if e.second != nil && !e.cfg.Copy.AppendOnly {
+	if e.second != nil && !e.cfg.Copy.AppendOnly && res.Main.PausedBy == "" {
 		var o ForgetOutcome
-		if o, err = e.forget(ctx, e.second, false, true, sink); err != nil {
+		if o, err = e.forget(ctx, e.second, false, true, sink); err == nil && o.PausedBy != "" {
+			err = errors.New(pausedMessage(o.PausedBy))
+		}
+		if err != nil {
 			sink.logf("forget on the secondary repository failed: %v", err)
 			o.Error = err.Error()
 			errs = append(errs, fmt.Errorf("secondary repository: %w", err))
@@ -170,9 +204,14 @@ func (e *Engine) Retention(ctx context.Context) (service.RetentionInfo, error) {
 		return info, err
 	}
 	info.Hosts = service.OwnHosts(e.cfg.Host, snaps)
-	info.Foreign = len(snaps) - len(service.Own(snaps, info.Hosts))
+	own := service.Own(snaps, info.Hosts)
+	info.Foreign = len(snaps) - len(own)
 	if e.cfg.AppendOnly {
-		info.Total = len(service.Own(snaps, info.Hosts))
+		info.Total = len(own)
+		return info, nil
+	}
+	if info.PausedBy = suspiciousSnapshot(own); info.PausedBy != "" {
+		info.Total = len(own)
 		return info, nil
 	}
 
