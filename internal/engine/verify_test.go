@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -33,9 +34,16 @@ func verifyRig(t *testing.T, withSecond bool, env ...string) (*rig, string) {
 		f.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t, s)})
 		f.On(t, "ls", resticfake.Response{Stdout: lsOutput(nodes...)})
 		f.On(t, "stats", resticfake.Response{Stdout: statsJSON(1000)})
-		f.On(t, "restore", resticfake.Response{Stdout: restoreSummary(11)})
+		f.On(t, "restore", resticfake.Response{Stdout: restoreSummary(11), Run: restoreFiles(10)})
 	}
 	return r, sandboxBase
+}
+
+// restoreFiles is the code of a fake restore that creates the first n files of
+// the snapshot of verifyRig in the target.
+func restoreFiles(n int) string {
+	return fmt.Sprintf(`while [ $# -gt 0 ]; do [ "$1" = --target ] && t="$2"; shift; done
+mkdir -p "$t/d"; i=0; while [ $i -lt %d ]; do : > "$t/d/f$i"; i=$((i + 1)); done`, n)
 }
 
 func entries(t *testing.T, dir string) []string {
@@ -122,12 +130,17 @@ func TestVerifyFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("fewer files restored than sampled", func(t *testing.T) {
-		r, _ := verifyRig(t, false, "VERIFY_SAMPLE_FILES=5")
-		r.main.On(t, "restore", resticfake.Response{Stdout: restoreSummary(2)})
+	t.Run("sampled files that were not restored", func(t *testing.T) {
+		// restic counts the directory too: 11 entries for 10 sampled files
+		// look complete, although an include did not match half of them
+		r, base := verifyRig(t, false, "VERIFY_SAMPLE_FILES=10")
+		r.main.On(t, "restore", resticfake.Response{Stdout: restoreSummary(11), Run: restoreFiles(5)})
 		res := r.e.Verify(t.Context(), service.VerifyRequest{}, r.sink())
-		if res.Result != service.ResultFailure || !strings.Contains(res.Error, "restored 2 entries for 5 sampled files") {
+		if res.Result != service.ResultFailure || !strings.Contains(res.Error, "5 of 10 sampled files were not restored, for example \"/d/f") {
 			t.Errorf("result = %+v", res)
+		}
+		if left := entries(t, base); len(left) != 0 {
+			t.Errorf("sandbox not cleaned up: %q", left)
 		}
 	})
 
@@ -377,6 +390,31 @@ func TestSampleFilesIsUniform(t *testing.T) {
 			t.Errorf("file %d was picked %d times of %d: the sample is not uniform (%v)", i, c, runs, counts)
 			break
 		}
+	}
+}
+
+func TestNotRestored(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"plain", "x[1]", "st*r", `b\c`, "new\nline"}
+	if runtime.GOOS != "darwin" { // APFS accepts only UTF-8 names
+		names = append(names, "caf\xe9")
+	}
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// restic lists the Latin-1 name with U+FFFD for the byte it cannot show
+	files := []restic.Node{
+		file("/plain", 1), file("/x[1]", 1), file("/st*r", 1), file(`/b\c`, 1), file("/new\nline", 1),
+		file("/missing", 1), file("/x1", 1), file("/gone�", 1),
+	}
+	want := []string{"/missing", "/x1", "/gone�"}
+	if runtime.GOOS != "darwin" {
+		files = append(files, file("/caf�", 1))
+	}
+	if got := notRestored(dir, files); !slices.Equal(got, want) {
+		t.Errorf("notRestored = %q, want %q", got, want)
 	}
 }
 

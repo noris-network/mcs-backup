@@ -190,7 +190,7 @@ func (e *Engine) verifyFiles(ctx context.Context, repo *restic.Repo, snap restic
 
 	opts := restic.RestoreOptions{Snapshot: snap.ID, Target: sandbox, Verify: true, Extra: e.cfg.Restic.Restore}
 	var need int64
-	var sampled int
+	var sampled []restic.Node
 	switch mode {
 	case VerifyFull:
 		st, err := repo.Stats(ctx, restic.StatsRestoreSize, snap.ID)
@@ -220,7 +220,7 @@ func (e *Engine) verifyFiles(ctx context.Context, repo *restic.Repo, snap restic
 			return fail(err, "cannot write the file list")
 		}
 		opts.IncludeFile = list.Name()
-		sampled = len(files)
+		sampled = files
 		rr.Files, rr.Bytes = len(files), need
 	}
 
@@ -250,8 +250,10 @@ func (e *Engine) verifyFiles(ctx context.Context, repo *restic.Repo, snap restic
 	if err != nil {
 		return fail(err, "the restore test failed")
 	}
-	if sampled > 0 && sum.FilesRestored < int64(sampled) {
-		return fail(fmt.Errorf("restored %d entries for %d sampled files", sum.FilesRestored, sampled), "the restore test failed")
+	// restic counts the directories with the files, so its numbers cannot
+	// show that an include did not match: every sampled file must be there
+	if missing := notRestored(sandbox, sampled); len(missing) > 0 {
+		return fail(fmt.Errorf("%d of %d sampled files were not restored, for example %q", len(missing), len(sampled), missing[0]), "the restore test failed")
 	}
 	if mode == VerifyFull {
 		rr.Files, rr.Bytes = int(sum.FilesRestored), sum.BytesRestored
@@ -336,6 +338,45 @@ func escapePattern(p string) string {
 		}
 	}
 	return b.String()
+}
+
+// notRestored returns the paths of the files that are missing in the sandbox.
+func notRestored(sandbox string, files []restic.Node) []string {
+	var missing []string
+	for _, f := range files {
+		if !restored(filepath.Join(sandbox, f.Path)) {
+			missing = append(missing, f.Path)
+		}
+	}
+	return missing
+}
+
+// restored reports whether the file at path is there. A file that cannot be
+// looked at, below a directory restored without permissions, was verified by
+// restic and counts. restic lists a name that is not valid UTF-8 with U+FFFD in
+// place of each bad byte; in a glob that is ?, which matches the byte.
+func restored(path string) bool {
+	_, err := os.Lstat(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if !strings.ContainsRune(path, utf8.RuneError) {
+		return false
+	}
+	var b strings.Builder
+	for _, r := range path {
+		switch r {
+		case utf8.RuneError:
+			b.WriteByte('?')
+		case '\\', '*', '?', '[':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	matches, err := filepath.Glob(b.String())
+	return err == nil && len(matches) > 0
 }
 
 // within reports whether path is dir itself or lies below it.

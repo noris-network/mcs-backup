@@ -155,7 +155,7 @@ Details are in [hooks.md](hooks.md).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VERIFY_MODE` | `sample` | `sample` restores a random selection, `full` the whole snapshot. |
+| `VERIFY_MODE` | `sample` | `sample` restores a random selection and fails if one of its files is missing afterwards, `full` the whole snapshot. |
 | `VERIFY_SAMPLE_FILES` | `100` | Upper bound of the sample (files). |
 | `VERIFY_SAMPLE_BYTES` | `256MiB` | Upper bound of the sample (size). |
 | `VERIFY_DIR` | system temp directory | Sandbox; must not be inside `BACKUP_ROOT`. Always emptied afterwards; if that fails, the test ends with a warning. If the free space is too small, nothing is restored and the test fails, so that it does not go unnoticed. |
