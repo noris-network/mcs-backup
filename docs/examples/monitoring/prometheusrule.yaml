@@ -30,6 +30,17 @@ spec:
             summary: "The newest backup of {{ $labels.instance }} is older than 36 hours"
             description: "Look at `mcs-backup status` and `mcs-backup log`."
 
+        # a failed attempt is retried (BACKUP_RETRIES, BACKUP_RETRY_DELAY): the hour
+        # gives the retries time; a suspicious backup has its own alert below
+        - alert: McsBackupFailed
+          expr: mcsbackup_last_run_success{kind="backup"} == 0 unless ignoring(kind) mcsbackup_backup_suspicious == 1
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "The last backup of {{ $labels.instance }} failed"
+            description: "Look at `mcs-backup log backup`."
+
         - alert: McsBackupNoSnapshots
           expr: mcsbackup_snapshots == 0
           for: 24h
