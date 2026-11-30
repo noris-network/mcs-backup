@@ -118,8 +118,12 @@ func rejectedFlags(op string) []string {
 		return append(common, "--host", "-H", "--tag", "--parent", "--stdin", "--stdin-from-command",
 			"--stdin-filename", "--dry-run", "-n", "--files-from", "--files-from-raw", "--files-from-verbatim")
 	case OpForget:
+		// a --keep-* flag of RETENTION_POLICY given again replaces its value,
+		// the last one wins; --keep-within* and --keep-tag only keep more
 		return append(common, "--host", "--tag", "--group-by", "-g", "--dry-run", "-n", "--prune",
-			"--unsafe-allow-remove-all")
+			"--unsafe-allow-remove-all",
+			"--keep-last", "-l", "--keep-hourly", "-H", "--keep-daily", "-d", "--keep-weekly", "-w",
+			"--keep-monthly", "-m", "--keep-yearly", "-y")
 	case OpPrune:
 		return append(common, "--dry-run", "-n")
 	case OpRestore:
@@ -139,6 +143,9 @@ func ValidateArgs(op string, args []string) error {
 			break
 		}
 		if name, ok := rejectedFlag(arg, rejected); ok {
+			if op == OpForget && (strings.HasPrefix(name, "--keep-") || len(name) == 2 && strings.Contains("lHdwmy", name[1:])) {
+				return fmt.Errorf("flag %s comes from RETENTION_POLICY and cannot be used with restic forget", name)
+			}
 			return fmt.Errorf("flag %s is set by mcs-backup and cannot be used with restic %s", name, op)
 		}
 	}

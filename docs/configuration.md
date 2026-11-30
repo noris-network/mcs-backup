@@ -74,7 +74,7 @@ Storage), as in 1.x, if the credentials may create it; without that right the se
 | `MCS_BACKUP_HOST` | `mcs-backup` | Host name stored in snapshots. Retention only ever touches snapshots of this host (and 1.x snapshots with host `dummy`). **Instances that share a repository need different values.** |
 | `RETENTION_POLICY` | – (required unless `APPEND_ONLY`; the image sets `{"weekly":8,"daily":7,"last":10}`) | JSON object with the `forget` keep options, e.g. `{"daily":7,"weekly":8,"monthly":12}`. Snapshots tagged `keep` are never forgotten. |
 | `RESTIC_BACKUP_ARGS` | – | Additional arguments for `restic backup`, e.g. `--one-file-system --limit-upload 2000`. |
-| `RESTIC_FORGET_ARGS`, `RESTIC_PRUNE_ARGS`, `RESTIC_CHECK_ARGS`, `RESTIC_RESTORE_ARGS` | – | Additional arguments for the other operations, e.g. `RESTIC_CHECK_ARGS=--read-data-subset=2%`. |
+| `RESTIC_FORGET_ARGS`, `RESTIC_PRUNE_ARGS`, `RESTIC_CHECK_ARGS`, `RESTIC_RESTORE_ARGS` | – | Additional arguments for the other operations, e.g. `RESTIC_CHECK_ARGS=--read-data-subset=2%`. Flags that mcs-backup sets itself are refused, for `forget` also the `--keep-*` flags of `RETENTION_POLICY`; `--keep-within*` adds to the policy. |
 
 Additional arguments are split like a shell does (quotes work). Arguments that
 mcs-backup sets itself (`--json`, `-r`/`--repo`, `--password*`, `--host`, `--tag`,
