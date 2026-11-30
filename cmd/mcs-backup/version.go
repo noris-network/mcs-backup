@@ -33,7 +33,10 @@ func (a *app) newVersionCmd() *cobra.Command {
 		Use:   "version",
 		Short: "Print the mcs-backup version",
 		Args:  usageArgs(cobra.NoArgs),
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if a.wantJSON(cmd) {
+				return a.printJSON(map[string]string{"version": version(), "go": runtime.Version(), "os": runtime.GOOS, "arch": runtime.GOARCH})
+			}
 			_, err := fmt.Fprintf(a.stdout, "mcs-backup %s (%s, %s/%s)\n",
 				version(), runtime.Version(), runtime.GOOS, runtime.GOARCH)
 			return err

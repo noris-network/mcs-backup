@@ -7,8 +7,8 @@ to an empty string, wins over the file. The CLI, TUI and MCP server read the
 file as well when `MCS_BACKUP_CONFIG` is in their environment, so that they find
 the socket and the log settings that `serve` uses.
 
-`mcs-backup config check` prints the effective configuration with all defaults
-and reports every problem at once; `mcs-backup info` (= `config check --connect`)
+`mcs-backup config check` prints the main settings as they take effect,
+defaults included, and reports every problem at once; `mcs-backup info` (= `config check --connect`)
 additionally opens the repositories. Errors in the configuration stop `serve`
 with exit code 2, so a broken setup shows up at deployment time and not at 3 am.
 

@@ -59,6 +59,7 @@ func TestRun(t *testing.T) {
 		wantStderr string
 	}{
 		{"version", []string{"version"}, exitCodeOK, "mcs-backup dev", ""},
+		{"version as JSON", []string{"version", "--json"}, exitCodeOK, `"version": "dev"`, ""},
 		{"help", nil, exitCodeOK, "Backup service around restic", ""},
 		{"unknown flag", []string{"--nope"}, exitCodeUsage, "", "unknown flag"},
 		{"unexpected argument", []string{"version", "x"}, exitCodeUsage, "", "unknown command"},

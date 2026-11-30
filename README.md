@@ -96,7 +96,8 @@ one.
 
 All commands accept `--json`. Exit codes: 0 ok, 1 failed, 2 usage or
 configuration error (including a missing confirmation), 3 the service is not
-reachable, 4 another operation is running.
+reachable, 4 another operation is running. `mcs-backup restic` passes the
+arguments and the exit code of restic through.
 
 ## What it protects you from
 

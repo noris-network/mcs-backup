@@ -255,6 +255,17 @@ func TestRestoreIfEmpty(t *testing.T) {
 		}
 	})
 
+	t.Run("as JSON", func(t *testing.T) {
+		c, root := newCLIWith()
+		if code := c.run("restore-if-empty", "--json"); code != 0 {
+			t.Fatalf("exit %d\n%s%s", code, c.out(), c.err())
+		}
+		var got map[string]string
+		if err := json.Unmarshal([]byte(c.out()), &got); err != nil || got["action"] != "restored" || got["target"] != root {
+			t.Errorf("stdout is not the JSON result: %v\n%s", err, c.out())
+		}
+	})
+
 	t.Run("no repository yet", func(t *testing.T) {
 		fake.On(t, "snapshots", resticfake.Response{Stderr: "Fatal: repository does not exist\n", Exit: 10})
 		c, _ := newCLIWith()

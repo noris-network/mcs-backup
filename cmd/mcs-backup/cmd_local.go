@@ -100,12 +100,19 @@ configured, which this command does not support.`,
 				return err
 			}
 			eng := engine.NewFromConfig(cfg, nil)
-			action, err := eng.RestoreIfEmpty(cmd.Context(), engine.Sink{Log: func(line string) { fmt.Fprintln(a.stdout, line) }})
+			log := a.stdout
+			if a.wantJSON(cmd) {
+				log = a.stderr // stdout holds the JSON only
+			}
+			action, err := eng.RestoreIfEmpty(cmd.Context(), engine.Sink{Log: func(line string) { fmt.Fprintln(log, line) }})
 			if errors.Is(err, engine.ErrPipeMode) {
 				return usageError(errors.New("restore-if-empty does not support pipe mode: restoring the data of an application needs its own procedure (restore with PIPE_OUT_SCRIPT)"))
 			}
 			if err != nil {
 				return err
+			}
+			if a.wantJSON(cmd) {
+				return a.printJSON(map[string]string{"action": string(action), "target": cfg.Root, "message": restoreIfEmptyMessage(action, cfg.Root)})
 			}
 			fmt.Fprintln(a.stdout, restoreIfEmptyMessage(action, cfg.Root))
 			return nil
