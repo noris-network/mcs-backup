@@ -246,6 +246,43 @@ func TestBackupFailureStillRunsPostHook(t *testing.T) {
 	}
 }
 
+// The post hook learns every result docs/hooks.md lists, also suspicious and
+// skipped, with the snapshot that stays.
+func TestPostHookLearnsSuspiciousAndSkipped(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		existing     bool
+		files, bytes int64
+		want         string
+	}{
+		{"suspicious", true, 2, 100, "suspicious new1-tagged"},
+		{"skipped", false, 0, 0, "skipped "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "hooks.log")
+			post := script(t, `echo "$MCS_BACKUP_RESULT $MCS_BACKUP_SNAPSHOT" >> "$HOOKLOG"`)
+			r := newRig(t, false, "HOOKLOG="+log, "POST_BACKUP_SCRIPT="+post)
+			var existing []restic.Snapshot
+			if tt.existing {
+				existing = append(existing, snap("old1", "me", time.Hour, 5, 1000, rootPaths(r)))
+			}
+			r.main.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t, existing...)},
+				resticfake.Response{Stdout: snapsJSON(t, append(existing, snap("new1", "me", 0, tt.files, tt.bytes, rootPaths(r)))...)})
+			r.main.On(t, "backup", resticfake.Response{Stdout: summaryLine("new1", tt.files, tt.bytes)})
+			r.main.On(t, "tag", resticfake.Response{Stdout: `{"message_type":"changed","old_snapshot_id":"new1","new_snapshot_id":"new1-tagged"}` + "\n"})
+			r.main.On(t, "forget", resticfake.Response{})
+
+			res := r.e.Backup(t.Context(), service.BackupRequest{}, r.sink())
+			if string(res.Result) != tt.name {
+				t.Fatalf("result = %+v", res)
+			}
+			if got, _ := os.ReadFile(log); string(got) != tt.want+"\n" {
+				t.Errorf("the hook saw %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestBackupPreHookFails(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "hooks.log")
 	pre := script(t, `echo "database is down" >&2; exit 7`)
