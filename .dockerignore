@@ -1,0 +1,11 @@
+# What .gitignore keeps out of the repository stays out of the build context too:
+# /local holds demo repositories with their passwords. .git stays, a build without
+# VERSION takes its version from the revision.
+/local
+/dist
+/mcs-backup
+/cmd/mcs-backup/mcs-backup
+# notes in the working tree that are not part of the repository
+/PLAN.md
+/HANDOVER.md
+/FINDINGS.md
