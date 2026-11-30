@@ -207,8 +207,8 @@ yours for the events you select, see [hooks](docs/hooks.md#notifications);
 * restic 0.17 or newer (the image has 0.20.0).
 * Linux and macOS, amd64 and arm64. The container image is Linux only. Windows is
   not supported.
-* restic cannot store an empty snapshot; `ALLOW_EMPTY_SNAPSHOT` only keeps such a
-  run from failing.
+* An empty source or an empty dump never becomes a snapshot;
+  `ALLOW_EMPTY_SNAPSHOT` only keeps such a run from failing.
 * The macOS binaries are neither signed nor notarized, see [platforms](docs/platforms.md#macos).
 
 ## Development

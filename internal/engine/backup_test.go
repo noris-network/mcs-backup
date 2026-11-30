@@ -289,11 +289,11 @@ func TestBackupPlausibility(t *testing.T) {
 		wantForget   bool
 	}{
 		{
-			name: "empty with a previous snapshot fails and is tagged",
+			name: "empty with a previous snapshot fails and is removed",
 			existing: func(r *rig) []restic.Snapshot {
 				return []restic.Snapshot{snap("old1", "me", time.Hour, 5, 1000, rootPaths(r))}
 			},
-			files: 0, bytes: 0, wantResult: service.ResultFailure, wantTagged: true,
+			files: 0, bytes: 0, wantResult: service.ResultFailure, wantRemoved: true,
 		},
 		{
 			name:     "empty on a fresh install is skipped and removed",
@@ -301,12 +301,14 @@ func TestBackupPlausibility(t *testing.T) {
 			files:    0, bytes: 0, wantResult: service.ResultSkipped, wantRemoved: true,
 		},
 		{
-			name: "empty is fine when explicitly allowed",
+			// restic stores an empty dump: as the newest regular snapshot it
+			// would be what a restore of "latest" brings back
+			name: "empty is no failure when allowed, but the snapshot is not kept",
 			env:  []string{"ALLOW_EMPTY_SNAPSHOT=true"},
 			existing: func(r *rig) []restic.Snapshot {
 				return []restic.Snapshot{snap("old1", "me", time.Hour, 5, 1000, rootPaths(r))}
 			},
-			files: 0, bytes: 0, wantResult: service.ResultSuccess, wantForget: true,
+			files: 0, bytes: 0, wantResult: service.ResultSkipped, wantRemoved: true,
 		},
 		{
 			name: "a previous snapshot that is itself suspicious does not count",
@@ -450,6 +452,59 @@ func TestBackupPlausibilityPipeMode(t *testing.T) {
 	want := []string{"--stdin-from-command", "--stdin-filename", "dump.sql", "--", in}
 	if !hasArgs(call, want...) || !hasArgs(call, "--parent", "old1") {
 		t.Errorf("backup args = %q", call)
+	}
+}
+
+// restic stores an empty dump and ends with exit code 3 ("no data read"): with
+// ALLOW_EMPTY_SNAPSHOT that is a skipped run without a snapshot or a warning.
+func TestBackupEmptyDumpIsSkippedWhenAllowed(t *testing.T) {
+	in := script(t, "true")
+	out := script(t, "cat > /dev/null")
+	r := newRig(t, false, "PIPE_IN_SCRIPT="+in, "PIPE_OUT_SCRIPT="+out, "PIPE_IN_FILENAME=dump.sql", "ALLOW_EMPTY_SNAPSHOT=true")
+	existing := snap("old1", "me", time.Hour, 1, 1000, []string{"/dump.sql"})
+	r.main.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t, existing)})
+	r.main.On(t, "backup", resticfake.Response{
+		Stdout: summaryLine("new1", 0, 0),
+		Stderr: `{"message_type":"error","error":{"message":"failed to save /dump.sql: read /dump.sql: no data read"},"during":"archival","item":"/dump.sql"}` + "\n" +
+			`{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}` + "\n",
+		Exit: 3,
+	})
+	r.main.On(t, "forget", resticfake.Response{})
+
+	res := r.e.Backup(t.Context(), service.BackupRequest{}, r.sink())
+	if res.Result != service.ResultSkipped || res.Snapshot != "" || len(res.Warnings) != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	calls := r.main.CallsTo(t, "forget")
+	if len(calls) != 1 || !slices.Equal(calls[0], []string{"forget", "--", "new1"}) {
+		t.Errorf("forget calls = %q: only the empty snapshot is removed", calls)
+	}
+}
+
+// An empty snapshot that cannot be removed is tagged instead, so that "latest"
+// never selects it; on an append-only repository it is reported.
+func TestBackupEmptySnapshotThatStays(t *testing.T) {
+	setup := func(t *testing.T, env ...string) *rig {
+		r := newRig(t, false, env...)
+		old := snap("old1", "me", time.Hour, 5, 1000, rootPaths(r))
+		r.main.On(t, "snapshots", resticfake.Response{Stdout: snapsJSON(t, old)},
+			resticfake.Response{Stdout: snapsJSON(t, old, snap("new1", "me", 0, 0, 0, rootPaths(r)))})
+		r.main.On(t, "backup", resticfake.Response{Stdout: summaryLine("new1", 0, 0)})
+		r.main.On(t, "forget", resticfake.Response{Stderr: "unable to create lock in backend\n", Exit: 1})
+		r.main.On(t, "tag", resticfake.Response{Stdout: `{"message_type":"changed","old_snapshot_id":"new1","new_snapshot_id":"new2"}` + "\n"})
+		return r
+	}
+
+	r := setup(t)
+	res := r.e.Backup(t.Context(), service.BackupRequest{}, r.sink())
+	if res.Result != service.ResultFailure || !res.Suspicious || res.Snapshot != "new2" || len(r.main.CallsTo(t, "tag")) != 1 {
+		t.Errorf("removal failed: %+v", res)
+	}
+
+	r = setup(t, "APPEND_ONLY=true", "RETENTION_POLICY=")
+	res = r.e.Backup(t.Context(), service.BackupRequest{}, r.sink())
+	if res.Result != service.ResultFailure || !res.Suspicious || res.Snapshot != "new1" || len(r.main.CallsTo(t, "tag"))+len(r.main.CallsTo(t, "forget")) != 0 {
+		t.Errorf("append-only: %+v", res)
 	}
 }
 

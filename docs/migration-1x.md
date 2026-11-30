@@ -69,8 +69,8 @@ debug logging).
 
 ### Backups and safety
 
-* An **empty source** never becomes a snapshot. With earlier snapshots it is a
-  failure, on a fresh installation the run is `skipped`.
+* An **empty source** (or an empty dump) never becomes a snapshot. With earlier
+  snapshots it is a failure, on a fresh installation the run is `skipped`.
   `ALLOW_EMPTY_SNAPSHOT=true` keeps it from failing.
 * A backup that is **much smaller** than the last one (`BACKUP_MAX_SHRINK`,
   default 50%) is stored, tagged `suspicious`, reported through a metric and an

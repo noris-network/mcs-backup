@@ -87,6 +87,9 @@ func (e *Engine) backupPhases(ctx context.Context, req service.BackupRequest, si
 	res.Summary = sum
 	res.Snapshot = sum.SnapshotID
 	switch {
+	case errors.Is(err, restic.ErrIncomplete) && e.cfg.PipeMode() && sum.TotalBytesProcessed == 0:
+		// restic reports an empty dump as unreadable ("no data read"): the
+		// plausibility check below deals with an empty source
 	case errors.Is(err, restic.ErrIncomplete):
 		res.warn("%s", unreadableMessage(sum))
 	case errors.Is(err, restic.ErrEmptySnapshot):
@@ -265,18 +268,23 @@ func (e *Engine) plausibility(sum restic.BackupSummary, regular []restic.Snapsho
 	if e.cfg.PipeMode() {
 		empty = sum.TotalBytesProcessed == 0
 	}
-	if empty && e.cfg.Backup.AllowEmpty && sum.SnapshotID == "" {
-		// allowed, but restic refuses to store an empty snapshot
-		return &implausible{result: service.ResultSkipped, message: "nothing to back up: the source is empty and restic does not store empty snapshots"}
+	if empty && e.cfg.Backup.AllowEmpty {
+		// allowed, but not worth a snapshot: restic refuses to store an empty
+		// one from files, but stores an empty dump, which as the newest regular
+		// snapshot would be what a restore of "latest" brings back
+		return &implausible{result: service.ResultSkipped, message: "nothing to back up: the source is empty", remove: true}
 	}
 	if empty && !e.cfg.Backup.AllowEmpty {
 		if len(regular) == 0 {
 			// first backup of an empty source: nothing to protect, nothing worth keeping
 			return &implausible{result: service.ResultSkipped, message: "nothing to back up yet: the source is empty", remove: true}
 		}
+		// an empty dump has nothing worth keeping either; tagged suspicious it
+		// would pause the retention until someone accepts it as a regular one
 		return &implausible{
 			result:  service.ResultFailure,
 			message: fmt.Sprintf("the backup is empty although %d regular snapshots exist", len(regular)),
+			remove:  true,
 		}
 	}
 
@@ -301,8 +309,8 @@ func (e *Engine) plausibility(sum restic.BackupSummary, regular []restic.Snapsho
 }
 
 // afterImplausible handles a snapshot that failed the plausibility check. An
-// empty snapshot is tagged suspicious as well, so that "latest" never selects
-// it: restoring it would wipe the data.
+// empty snapshot is removed, or tagged suspicious if that fails, so that
+// "latest" never selects it: restoring it would wipe the data.
 func (e *Engine) afterImplausible(ctx context.Context, v *implausible, res *BackupResult, sink Sink) error {
 	sink.logf("plausibility check: %s", v.message)
 	res.Message = v.message
@@ -310,24 +318,19 @@ func (e *Engine) afterImplausible(ctx context.Context, v *implausible, res *Back
 	switch {
 	case res.Snapshot == "":
 		// restic stored nothing, so there is nothing to remove or tag
-	case v.remove && !e.cfg.AppendOnly:
-		if rerr := e.main.Remove(ctx, res.Snapshot); rerr != nil {
-			res.warn("cannot remove the empty snapshot %s: %v", short(res.Snapshot), rerr)
-		} else {
+	case e.cfg.AppendOnly:
+		// neither removed nor tagged, but reported unless the run was skipped
+		res.Suspicious = v.result != service.ResultSkipped
+	case v.remove:
+		rerr := e.main.Remove(ctx, res.Snapshot)
+		if rerr == nil {
 			res.Snapshot = ""
-		}
-	case !v.remove && !e.cfg.AppendOnly:
-		newID, terr := e.addTag(ctx, res.Snapshot, service.TagSuspicious)
-		if terr != nil {
-			res.warn("cannot tag snapshot %s as suspicious: %v", short(res.Snapshot), terr)
 			break
 		}
-		res.Suspicious = true
-		if newID != "" {
-			res.Snapshot = newID
-		}
-	case !v.remove:
-		res.Suspicious = true // append-only: reported, but the snapshot cannot be tagged
+		res.warn("cannot remove the empty snapshot %s: %v", short(res.Snapshot), rerr)
+		e.tagSuspicious(ctx, res)
+	default:
+		e.tagSuspicious(ctx, res)
 	}
 
 	res.Result = v.result
@@ -343,6 +346,19 @@ func (e *Engine) afterImplausible(ctx context.Context, v *implausible, res *Back
 		e.copyPhase(ctx, res, sink)
 	}
 	return nil
+}
+
+// tagSuspicious tags the snapshot of the run as suspicious.
+func (e *Engine) tagSuspicious(ctx context.Context, res *BackupResult) {
+	newID, err := e.addTag(ctx, res.Snapshot, service.TagSuspicious)
+	if err != nil {
+		res.warn("cannot tag snapshot %s as suspicious: %v", short(res.Snapshot), err)
+		return
+	}
+	res.Suspicious = true
+	if newID != "" {
+		res.Snapshot = newID
+	}
 }
 
 func (e *Engine) copyPhase(ctx context.Context, res *BackupResult, sink Sink) {

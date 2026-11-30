@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -53,6 +54,39 @@ func TestAllowEmptySnapshotDoesNotFail(t *testing.T) {
 	}
 	if n := len(i.snapshots()); n != 1 {
 		t.Errorf("snapshots = %d, want 1", n)
+	}
+}
+
+// restic stores an empty dump (unlike an empty directory) and ends with exit
+// code 3. Allowed or not, it is removed: it must not become the newest regular
+// snapshot, nor pause the retention as a suspicious one.
+func TestEmptyDump(t *testing.T) {
+	for _, allow := range []bool{true, false} {
+		t.Run(map[bool]string{true: "allowed", false: "not allowed"}[allow], func(t *testing.T) {
+			i := newInst(t)
+			dump := filepath.Join(i.home, "database")
+			i.set("PIPE_IN_SCRIPT="+i.script("dump.sh", `cat `+dump), "PIPE_OUT_SCRIPT="+i.script("load.sh", `cat > /dev/null`))
+			if allow {
+				i.set("ALLOW_EMPTY_SNAPSHOT=true")
+			}
+			writeFile(t, dump, "CREATE TABLE a;\n")
+			i.start()
+			good := i.mustBackup("", false)
+
+			writeFile(t, dump, "")
+			res := i.backup("", false)
+			want := map[bool]service.Result{true: service.ResultSkipped, false: service.ResultFailure}[allow]
+			if res.Result != want {
+				t.Fatalf("result = %s (%s %s), want %s\n%s", res.Result, res.Message, res.Error, want, i.log)
+			}
+			if len(res.Warnings) != 0 || len(i.snapshots()) != 1 || i.status().Suspicious {
+				t.Errorf("warnings = %q, snapshots = %d, suspicious = %v: an empty dump leaves nothing behind",
+					res.Warnings, len(i.snapshots()), i.status().Suspicious)
+			}
+			if got := latestRegular(i.snapshots()); got.ID != good.Snapshot {
+				t.Errorf("latest regular = %s, want the good dump %s", got.ID, good.Snapshot)
+			}
+		})
 	}
 }
 

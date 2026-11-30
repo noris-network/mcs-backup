@@ -111,7 +111,7 @@ is still running is skipped and logged.
 | `SHUTDOWN_TIMEOUT` | `25s` | Time to stop the running operation after SIGTERM (Kubernetes waits 30 s by default; raise `terminationGracePeriodSeconds` together with this for big dumps). Waiting notifications are sent within the rest of it, at least 3 s. |
 | `BACKUP_RETRIES` | `2` | Scheduled and caught-up backups that fail are repeated this often, as complete runs including hooks. |
 | `BACKUP_RETRY_DELAY` | `5m` | Delay between attempts; the slot is free meanwhile. |
-| `ALLOW_EMPTY_SNAPSHOT` | `false` | An empty source is not an error. restic does not store empty snapshots anyway, the run then ends as `skipped`. |
+| `ALLOW_EMPTY_SNAPSHOT` | `false` | An empty source (in pipe mode: a dump without data) is not an error: the run ends as `skipped` and leaves no snapshot. |
 | `BACKUP_MAX_SHRINK` | `50%` | A backup that processed this much less data than the last regular snapshot is stored but tagged `suspicious`, and no `forget` runs until it is acknowledged. `0` = off. |
 | `FORGET_MAX_DELETE` | `25%` | A `forget` that would delete more than this share of the snapshots (and more than two) is held back until someone approves it (`approve-forget`). |
 | `AUTO_UNLOCK_AFTER` | `0` (off) | If a run finds the repository locked and **all** locks are older than this, they are removed and the run is repeated. A value below `10m` is raised to `10m` with a warning: restic refreshes the lock of a running process every 5 minutes, so a younger lock may belong to one. Independent of this setting, an operation that is cancelled or runs out of time removes the stale locks its restic may have left (`restic unlock` without `--remove-all`). |
