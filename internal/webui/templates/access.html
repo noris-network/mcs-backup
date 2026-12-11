@@ -1,0 +1,32 @@
+{{define "content"}}
+<h1>Access</h1>
+<section class="panel">
+  <p>What it takes to run restic ({{.Data.Info.MinVersion}} or newer) against this repository from another place.
+  {{if .Data.Revealed}}<strong class="dot bad">The secrets are shown.</strong> <a href="/access" class="btn small">Hide them</a>{{else}}The secrets are hidden. <a href="/access?reveal=1" class="btn small">Show them</a>{{end}}</p>
+  <dl class="rows">
+    {{range .Data.Info.Vars}}<dt><code>{{.Name}}</code></dt><dd><code>{{.Value}}</code></dd>
+    {{end}}
+    {{if .Data.Info.Args}}<dt>restic options</dt><dd><code>{{join .Data.Info.Args " "}}</code></dd>{{end}}
+  </dl>
+</section>
+<section class="panel">
+  <h2>For a shell</h2>
+  <p class="dim">Paste this into a terminal to run restic against the repository.
+  {{if not .Data.Revealed}}The secrets are hidden (<code>***</code>): <a href="/access?reveal=1">show them</a> first to get values that work.{{end}}</p>
+  <pre class="export">{{.Data.Export}}</pre>
+  <details>
+    <summary>As an env file (<code>.env</code>)</summary>
+    <pre class="export">{{.Data.Dotenv}}</pre>
+  </details>
+  <details>
+    <summary>As a <code>docker run</code> command</summary>
+    <pre class="export">{{.Data.Docker}}</pre>
+  </details>
+</section>
+{{with .Data.Info.Notes}}
+<section class="panel">
+  <h2>Notes</h2>
+  <ul>{{range .}}<li>{{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{end}}

@@ -1,320 +1,213 @@
+// Package metrics exposes the state of mcs-backup to Prometheus.
+//
+// The collector reads a State snapshot when it is scraped and emits only what
+// is known. A series that has no value yet (for example the result of a
+// backup run before the first run after a restart) is absent instead of zero,
+// so that alerts on "== 0" cannot fire by mistake.
 package metrics
 
 import (
-	"context"
-	"errors"
-	"fmt"
-	"log"
-	"maps"
-	"os"
-	"reflect"
 	"time"
 
-	influxdb2 "github.com/influxdata/influxdb-client-go/v2"
-	influxdb2api "github.com/influxdata/influxdb-client-go/v2/api"
-	influxdb2dom "github.com/influxdata/influxdb-client-go/v2/domain"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promauto"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 )
 
-const influxdbSendTimeout = 3 * time.Second
+const namespace = "mcsbackup"
 
-// Metrics struct
-type Metrics struct {
-	Debug                     bool
-	Definition                Definition
-	InfluxdbDatabase          string
-	InfluxdbOrganization      string
-	InfluxdbToken             string
-	InfluxdbURL               string
-	Labels                    Labels
-	PrometheusNamespace       string
-	Providers                 Providers
-	gaugeVecs                 gaugeVecs
-	influxdbClient            influxdb2.Client
-	influxdbWriteAPI          influxdb2api.WriteAPIBlocking
-	promLabelValues           []string
-	promLabelNames            []string
-	InfluxdbMeasurementPrefix string
+// State is everything the metrics are made of.
+type State struct {
+	Version      string
+	RepositoryID string
+
+	RepositoryUp   bool
+	CopyConfigured bool
+	CopyUp         bool
+
+	// SnapshotsKnown: the repository was read at least once.
+	SnapshotsKnown  bool
+	Snapshots       int
+	LastSuccess     time.Time // zero: no regular snapshot
+	CopyLastSuccess time.Time
+	SizeKnown       bool
+	SizeBytes       int64
+	Suspicious      bool
+	ForgetHeld      bool
+
+	BackupEnabled    bool
+	MaintenanceUntil time.Time
+	// Next holds when each scheduled kind runs next.
+	Next map[string]time.Time
+	// Running says for each operation whether it is running.
+	Running map[string]bool
+
+	// LastRuns holds the latest result of each kind since the service started.
+	LastRuns map[string]LastRun
+	// LastBackup is the statistics of the latest backup, nil before the first.
+	LastBackup *BackupStats
+
+	StatsErrors  int64
+	NotifyErrors int64
+
+	WebUIEnabled bool
+	WebUIUntil   time.Time
 }
 
-// Labels type
-type Labels map[string]string
-
-// LabelNames type
-type LabelNames []string
-
-type gaugeVecs map[string]*prometheus.GaugeVec
-
-// type influxMeasurements map[string]measurmentFields
-type influxFields map[string]any
-
-// Definition map
-type Definition map[string]*struct {
-	Name         string
-	Help         string
-	SkipInfluxdb bool
+// LastRun is the outcome of the latest run of one kind.
+type LastRun struct {
+	Success  bool
+	At       time.Time
+	Duration time.Duration
 }
 
-// Provider type
-type Provider struct {
-	Template            any
-	PrometheusSubsystem string
-	InfluxdbMeasurement string
-	Labels              []LabelInit
+// BackupStats is the statistics of one backup run.
+type BackupStats struct {
+	FilesNew, FilesChanged, FilesUnmodified int64
+	BytesProcessed, BytesAdded              int64
 }
 
-// LabelInit type
-type LabelInit struct {
-	Name         string
-	Values       []string
-	InfluxdbOnly bool
+// Operations lists the operations operation_running reports on.
+func Operations() []string {
+	return []string{"backup", "restore", "prune", "check", "verify", "forget"}
 }
 
-// Providers type
-type Providers []Provider
-
-// Opts struct
-type Opts struct {
-	PrometheusNamespace       string
-	InfluxdbMeasurementPrefix string
-	Providers                 Providers
-	Definition                Definition
-	Labels                    Labels
-	Debug                     bool
+// Collector turns a State into Prometheus metrics.
+type Collector struct {
+	source func() State
+	d      descs
 }
 
-// Pair struct
-type Pair struct {
-	Datum       any
-	LabelValues []string
-	Publish     bool
+type descs struct {
+	info, repoUp, copyUp, lastSuccess, copyLastSuccess, snapshots, size,
+	suspicious, forgetHeld, enabled, maintenance, next, running,
+	lastRunSuccess, lastRunTime, lastRunDuration, files, bytes,
+	statsErrors, notifyErrors, webEnabled, webUntil *prometheus.Desc
 }
 
-// NoProvider type
-type NoProvider string
+func desc(name, help string, labels ...string) *prometheus.Desc {
+	return prometheus.NewDesc(prometheus.BuildFQName(namespace, "", name), help, labels, nil)
+}
 
-// NewFromEnv func
-func NewFromEnv(opts Opts) *Metrics {
+// NewCollector creates a collector that reads source on every scrape.
+func NewCollector(source func() State) *Collector {
+	return &Collector{source: source, d: descs{
+		info:            desc("info", "Version and repository of this instance.", "version", "repository_id"),
+		repoUp:          desc("repository_up", "1 if the repository is reachable."),
+		copyUp:          desc("copy_repository_up", "1 if the secondary repository is reachable."),
+		lastSuccess:     desc("last_success_timestamp_seconds", "Time of the newest regular snapshot."),
+		copyLastSuccess: desc("copy_last_success_timestamp_seconds", "Time of the newest regular snapshot in the secondary repository."),
+		snapshots:       desc("snapshots", "Number of snapshots of this instance."),
+		size:            desc("repository_size_bytes", "Raw data size of the repository."),
+		suspicious:      desc("backup_suspicious", "1 if a snapshot is much smaller than the one before: tagged suspicious until acknowledged, or in an append-only repository until the next plausible backup."),
+		forgetHeld:      desc("forget_held", "1 if forget is held back by the retention guard."),
+		enabled:         desc("backup_enabled", "1 if scheduled backups are enabled."),
+		maintenance:     desc("maintenance_until_timestamp_seconds", "End of the maintenance window, 0 if there is none."),
+		next:            desc("next_run_timestamp_seconds", "When a scheduled operation runs next.", "kind"),
+		running:         desc("operation_running", "1 while the operation runs.", "operation"),
+		lastRunSuccess:  desc("last_run_success", "1 if the latest run since start succeeded or ended with a warning; skipped and cancelled runs do not count.", "kind"),
+		lastRunTime:     desc("last_run_timestamp_seconds", "When the latest run since start began.", "kind"),
+		lastRunDuration: desc("last_run_duration_seconds", "Duration of the latest run since start.", "kind"),
+		files:           desc("backup_files", "Files of the latest backup by state.", "state"),
+		bytes:           desc("backup_bytes", "Bytes of the latest backup by type.", "type"),
+		statsErrors:     desc("stats_errors_total", "Failed attempts to gather repository statistics."),
+		notifyErrors:    desc("notify_errors_total", "Failed notifications."),
+		webEnabled:      desc("webui_enabled", "1 if the web UI is on."),
+		webUntil:        desc("webui_until_timestamp_seconds", "When the web UI switches itself off, 0 if it stays on."),
+	}}
+}
 
-	m := Metrics{
-		InfluxdbMeasurementPrefix: opts.InfluxdbMeasurementPrefix,
-		PrometheusNamespace:       opts.PrometheusNamespace,
-		Providers:                 opts.Providers,
-		Definition:                opts.Definition,
-		Labels:                    opts.Labels,
-		Debug:                     opts.Debug,
+// Describe implements prometheus.Collector.
+func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
+	d := c.d
+	for _, x := range []*prometheus.Desc{
+		d.info, d.repoUp, d.copyUp, d.lastSuccess, d.copyLastSuccess, d.snapshots, d.size, d.suspicious,
+		d.forgetHeld, d.enabled, d.maintenance, d.next, d.running, d.lastRunSuccess, d.lastRunTime,
+		d.lastRunDuration, d.files, d.bytes, d.statsErrors, d.notifyErrors, d.webEnabled, d.webUntil,
+	} {
+		ch <- x
+	}
+}
+
+func flag(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func unix(t time.Time) float64 {
+	if t.IsZero() {
+		return 0
+	}
+	return float64(t.UnixNano()) / 1e9
+}
+
+// Collect implements prometheus.Collector.
+func (c *Collector) Collect(ch chan<- prometheus.Metric) {
+	s, d := c.source(), c.d
+	gauge := func(desc *prometheus.Desc, v float64, labels ...string) {
+		ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, v, labels...)
 	}
 
-	// enable influxdb support?
-	m.InfluxdbURL = os.Getenv("INFLUXDB_URL")
-	m.InfluxdbDatabase = os.Getenv("INFLUXDB_DATABASE")
-	m.InfluxdbToken = os.Getenv("INFLUXDB_TOKEN")
-	m.InfluxdbOrganization = os.Getenv("INFLUXDB_ORG")
-
-	if m.InfluxdbURL != "" && m.InfluxdbDatabase != "" && m.InfluxdbToken != "" && m.InfluxdbOrganization != "" {
-		log.Printf("influxdb support enabled")
-		m.influxdbClient = influxdb2.NewClient(m.InfluxdbURL, m.InfluxdbToken)
-		m.influxdbWriteAPI = m.influxdbClient.WriteAPIBlocking(
-			m.InfluxdbOrganization,
-			m.InfluxdbDatabase,
-		)
+	gauge(d.info, 1, s.Version, s.RepositoryID)
+	gauge(d.repoUp, flag(s.RepositoryUp))
+	if s.CopyConfigured {
+		gauge(d.copyUp, flag(s.CopyUp))
+		if !s.CopyLastSuccess.IsZero() {
+			gauge(d.copyLastSuccess, unix(s.CopyLastSuccess))
+		}
 	}
-	return m.initialize()
+	if !s.LastSuccess.IsZero() {
+		gauge(d.lastSuccess, unix(s.LastSuccess))
+	}
+	if s.SnapshotsKnown {
+		gauge(d.snapshots, float64(s.Snapshots))
+		gauge(d.suspicious, flag(s.Suspicious))
+		gauge(d.forgetHeld, flag(s.ForgetHeld))
+	}
+	if s.SizeKnown {
+		gauge(d.size, float64(s.SizeBytes))
+	}
+
+	gauge(d.enabled, flag(s.BackupEnabled))
+	gauge(d.maintenance, unix(s.MaintenanceUntil))
+	for kind, t := range s.Next {
+		if !t.IsZero() {
+			gauge(d.next, unix(t), kind)
+		}
+	}
+	for _, op := range Operations() {
+		gauge(d.running, flag(s.Running[op]), op)
+	}
+
+	for kind, r := range s.LastRuns {
+		gauge(d.lastRunSuccess, flag(r.Success), kind)
+		gauge(d.lastRunTime, unix(r.At), kind)
+		gauge(d.lastRunDuration, r.Duration.Seconds(), kind)
+	}
+	if b := s.LastBackup; b != nil {
+		gauge(d.files, float64(b.FilesNew), "new")
+		gauge(d.files, float64(b.FilesChanged), "changed")
+		gauge(d.files, float64(b.FilesUnmodified), "unmodified")
+		gauge(d.bytes, float64(b.BytesProcessed), "processed")
+		gauge(d.bytes, float64(b.BytesAdded), "added")
+	}
+
+	ch <- prometheus.MustNewConstMetric(d.statsErrors, prometheus.CounterValue, float64(s.StatsErrors))
+	ch <- prometheus.MustNewConstMetric(d.notifyErrors, prometheus.CounterValue, float64(s.NotifyErrors))
+	gauge(d.webEnabled, flag(s.WebUIEnabled))
+	gauge(d.webUntil, unix(s.WebUIUntil))
 }
 
-// InfluxdbEnabled func
-func (m Metrics) InfluxdbEnabled() bool {
-	return m.influxdbClient != nil
-}
-
-// InfluxdbCheck func
-func (m Metrics) InfluxdbCheck() error {
-	checkTimeout := 2 * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
-	defer cancel()
-	ok, err := m.influxdbClient.Health(ctx)
-	if err != nil {
-		return fmt.Errorf("influxdb: %v", err)
-	}
-	if ok.Status != influxdb2dom.HealthCheckStatusPass {
-		return errors.New("influxdb not ready")
-	}
-
-	// write test
-	testPoint := influxdb2.NewPoint(
-		m.InfluxdbMeasurementPrefix+"startup_write_test",
-		map[string]string{},
-		map[string]any{"test": 1},
-		time.Now(),
+// NewRegistry returns a registry with the collector, the Go runtime and
+// process metrics. labels are added to every series.
+func NewRegistry(source func() State, labels map[string]string) *prometheus.Registry {
+	reg := prometheus.NewRegistry()
+	wrapped := prometheus.WrapRegistererWith(prometheus.Labels(labels), reg)
+	wrapped.MustRegister(
+		NewCollector(source),
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
-	ctx, cancel = context.WithTimeout(context.Background(), checkTimeout)
-	defer cancel()
-	if err := m.influxdbWriteAPI.WritePoint(ctx, testPoint); err != nil {
-		return fmt.Errorf("influxdb: %v", err)
-	}
-	return nil
-}
-
-// initialize func
-func (m Metrics) initialize() *Metrics {
-	// prepare labels
-	for name, value := range m.Labels {
-		m.promLabelNames = append(m.promLabelNames, name)
-		m.promLabelValues = append(m.promLabelValues, value)
-	}
-
-	m.gaugeVecs = gaugeVecs{}
-
-	// create prometheus object for every metric
-	for defName, def := range m.Definition {
-		foundIn := ""
-
-		// search for metric in provivers
-		for _, provider := range m.Providers {
-			metrics := reflect.ValueOf(provider.Template)
-			field := metrics.FieldByName(defName)
-			if !field.IsValid() {
-				continue
-			}
-			if foundIn != "" {
-				log.Fatalf(
-					"Metrics: found duplicate field %#v in %v and %T",
-					defName,
-					foundIn,
-					provider.Template,
-				)
-			}
-
-			// get prom metric name
-			name := def.Name
-			if name == "" {
-				log.Fatalf(`Metrics: field %#v has no "Name"`, defName)
-			}
-
-			// get labels for metric, add provider specific labels
-			labelNames := make([]string, len(m.promLabelNames))
-			copy(labelNames, m.promLabelNames)
-			for _, label := range provider.Labels {
-				if !label.InfluxdbOnly {
-					labelNames = append(labelNames, label.Name)
-				}
-			}
-
-			// check if metric type is supported
-			kind := field.Kind()
-			if kind == reflect.Uint64 || kind == reflect.Float64 || kind == reflect.Bool {
-				if m.Debug {
-					log.Printf("register %#v with labels %#v\n", defName, labelNames)
-				}
-				m.gaugeVecs[defName] = promauto.NewGaugeVec(
-					prometheus.GaugeOpts{
-						Namespace: m.PrometheusNamespace,
-						Subsystem: provider.PrometheusSubsystem,
-						Name:      m.Definition[defName].Name,
-						Help:      m.Definition[defName].Help,
-					}, labelNames)
-			}
-
-			foundIn = fmt.Sprintf("%T", provider.Template)
-		}
-		if foundIn == "" {
-			log.Fatalf("Metrics: field %#v not foundIn in providers", defName)
-		}
-	}
-
-	return &m
-}
-
-// Apply updates metrics from registerd Provider types
-func (m Metrics) Apply(pairs ...Pair) {
-	for _, pair := range pairs {
-		m.apply(pair)
-	}
-}
-
-func (m Metrics) apply(pair Pair) {
-	// skip apply for "NoProvider"
-	if reflect.TypeOf(pair.Datum).String() == "metrics.NoProvider" {
-		return
-	}
-
-	// lookup Provider
-	var provider Provider
-	for _, p := range m.Providers {
-		if reflect.TypeOf(p.Template) == reflect.TypeOf(pair.Datum) {
-			provider = p
-		}
-	}
-	if provider.Template == nil {
-		log.Printf("Metrics: %s not a registered data provider, skip", reflect.TypeOf(pair.Datum))
-		return
-	}
-
-	fields := influxFields{}
-
-	// get label values for metric, add provider specific label values
-	labelValues := make([]string, len(m.promLabelValues))
-	copy(labelValues, m.promLabelValues)
-	for n, value := range pair.LabelValues {
-		if !provider.Labels[n].InfluxdbOnly {
-			labelValues = append(labelValues, value)
-		}
-	}
-
-	for defName, def := range m.Definition {
-		name := m.Definition[defName].Name
-		field := reflect.ValueOf(pair.Datum).FieldByName(defName)
-		if !field.IsValid() {
-			continue
-		}
-		gauge := m.gaugeVecs[defName]
-		switch field.Kind() {
-		case reflect.Float64:
-			gauge.WithLabelValues(labelValues...).Set(field.Interface().(float64))
-			if !def.SkipInfluxdb {
-				fields[name] = field.Interface().(float64)
-			}
-		case reflect.Uint64:
-			gauge.WithLabelValues(labelValues...).Set(float64(field.Interface().(uint64)))
-			// influxdb 1.8 has an issue with 2.0 forward compatibility for uint64: convert to int64;
-			// cf. https://github.com/influxdata/influxdb/issues/17781
-			if !def.SkipInfluxdb {
-				fields[name] = int64(field.Interface().(uint64))
-			}
-		case reflect.Bool:
-			ok := 0
-			if field.Interface().(bool) {
-				ok = 1
-			}
-			gauge.WithLabelValues(labelValues...).Set(float64(ok))
-			if !def.SkipInfluxdb {
-				fields[name] = ok
-			}
-		case reflect.String:
-			// strings are not supported by prometheus
-			fields[name] = field.Interface().(string)
-		}
-	}
-
-	// send influxdb metrics, if enabled
-	if m.InfluxdbEnabled() && pair.Publish {
-		labels := Labels{}
-		maps.Copy(labels, m.Labels)
-		for n, v := range pair.LabelValues {
-			labels[provider.Labels[n].Name] = v
-		}
-
-		point := influxdb2.NewPoint(
-			m.InfluxdbMeasurementPrefix+provider.InfluxdbMeasurement,
-			labels,
-			fields,
-			time.Now(),
-		)
-		ctx, cancel := context.WithTimeout(context.Background(), influxdbSendTimeout)
-		defer cancel()
-		if err := m.influxdbWriteAPI.WritePoint(ctx, point); err != nil {
-			log.Printf("WritePoint: %v", err)
-		}
-	}
+	return reg
 }

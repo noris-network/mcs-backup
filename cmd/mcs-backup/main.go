@@ -1,35 +1,21 @@
+// Command mcs-backup is a restic wrapper that runs scheduled backups,
+// restores and repository maintenance, usually as a sidecar in Kubernetes.
 package main
 
 import (
-	"log"
+	"context"
 	"os"
-
-	"github.com/spf13/cobra"
+	"os/signal"
+	"syscall"
+	_ "time/tzdata" // time zones for TZ and cron schedules in minimal images
 )
 
-// required environment variables
-var requiredEnv = []string{
-	"AWS_ACCESS_KEY_ID",
-	"AWS_SECRET_ACCESS_KEY",
-	"RESTIC_PASSWORD",
-	"RESTIC_REPOSITORY",
-	"RETENTION_POLICY",
-}
-
-var enableDebugOutput = os.Getenv("MCS_BACKUP_DEBUG") == "true"
-var initEnvRan = false
-
-var rootCmd = &cobra.Command{
-	Use: "mcs-backup",
-	Run: func(cmd *cobra.Command, args []string) {
-		cmd.Usage()
-	},
-}
-
-// Execute func
 func main() {
-	if err := rootCmd.Execute(); err != nil {
-		log.Println(err)
-		os.Exit(1)
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	a := newApp()
+	code := a.run(ctx, os.Args[1:])
+	stop()
+	os.Exit(code)
 }

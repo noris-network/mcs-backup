@@ -1,0 +1,68 @@
+{{define "content"}}
+<p class="banner stale-note" role="alert">This page is out of date: the service does not answer, or the login ended when it restarted. It keeps trying; reload the page to log in again.</p>
+<div class="layout">
+  <div id="live" hx-get="/ui/live" hx-trigger="every 3s" hx-swap="innerHTML">
+{{template "live" .Data}}
+  </div>
+
+  <aside class="actions">
+    <section class="panel">
+      <h2>Back up now</h2>
+      <form method="post" action="/backup" class="stack">
+        <label>Note <input name="note" placeholder="optional, e.g. before the upgrade" maxlength="200"></label>
+        <label class="check"><input type="checkbox" name="keep" value="1"> keep: the retention never deletes this snapshot</label>
+        <button class="primary">Start a backup</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>Schedule</h2>
+      {{with .Data.Schedule}}{{if .Text}}
+      {{if .Manual}}<p>{{.Text}}</p>{{else}}
+      <p class="dot {{if .On}}ok{{else}}warn{{end}}">{{.Text}}</p>
+      {{if .On}}
+      <form method="post" action="/schedule" class="stack">
+        <input type="hidden" name="action" value="maintenance">
+        <label>Pause for maintenance, for <span class="btnrow nowrap"><input name="for" placeholder="2h" required> <button>Pause</button></span></label>
+      </form>
+      <form method="post" action="/schedule" class="stack start">
+        <input type="hidden" name="action" value="disable">
+        <button>Disable</button>
+        <span class="dim hint">until enabled again or the service restarts</span>
+      </form>
+      {{else}}
+      <form method="post" action="/schedule">
+        <input type="hidden" name="action" value="enable">
+        <button class="primary">Enable scheduled backups</button>
+      </form>
+      {{end}}
+      {{end}}
+      {{end}}{{end}}
+    </section>
+
+    <section class="panel">
+      <h2>Checks</h2>
+      <div class="btnrow">
+        <form method="post" action="/verify"><button>Run the restore test</button></form>
+        <form method="post" action="/notify-test"><button>Send a test notification</button></form>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Maintenance</h2>
+      <div class="btnrow">
+        <form method="post" action="/check"><button>Check the repositories</button></form>
+        {{if .Data.CanPrune}}<form method="post" action="/prune"><button>Prune now</button></form>{{end}}
+      </div>
+      <p class="dim hint">Check and prune run on their schedules anyway. Started now, they lock the repository while they run: a scheduled backup waits until they are done.{{if .Data.CanPrune}} Prune removes the data that no snapshot needs any more.{{end}}</p>
+    </section>
+
+    {{if .CanOff}}
+    <section class="panel">
+      <h2>Web UI</h2>
+      <form method="post" action="/web/off"><button>Switch the web UI off</button></form>
+    </section>
+    {{end}}
+  </aside>
+</div>
+{{end}}

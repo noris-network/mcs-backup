@@ -1,0 +1,50 @@
+# Requires golangci-lint v2 built with Go >= 1.27.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+    - perfsprint
+    - prealloc
+    - revive
+    - sloglint
+    - unconvert
+    - usestdlibvars
+    - wastedassign
+  settings:
+    sloglint:
+      no-mixed-args: true
+      attr-only: false
+      context: scope
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+    rules:
+      # tests and the fake restic create files and run processes on purpose
+      - path: _test\.go
+        linters: [gosec, prealloc]
+      - path: internal/resticfake/
+        linters: [gosec]
+      # operations run on a context of their own on purpose: they must be able
+      # to finish (and run their post-hook) while the service shuts down
+      - path: internal/daemon/
+        linters: [contextcheck]
+      # the handlers derive the request with the source of the call and use its context
+      - path: internal/webui/
+        linters: [contextcheck]
+      # the command tree passes the context through cobra
+      - path: cmd/mcs-backup/
+        linters: [contextcheck]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

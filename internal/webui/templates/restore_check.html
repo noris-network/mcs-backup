@@ -1,0 +1,38 @@
+{{define "content"}}
+<h1>Restore</h1>
+<section class="panel">
+<dl class="rows">
+{{range .Data.Rows}}<dt>{{.Label}}</dt><dd{{if .Severity}} class="dot bad"{{end}}>{{.Text}}</dd>
+{{end}}
+</dl>
+</section>
+{{if and (not .Data.Pre.Changes) (not .Data.Pre.PipeMode)}}
+<form method="post" action="/restore/check" class="back">
+  <input type="hidden" name="snapshot" value="{{.Data.Request.Snapshot}}">
+  <input type="hidden" name="target" value="{{.Data.Request.Target}}">
+  {{range .Data.Request.Includes}}<input type="hidden" name="include" value="{{.}}">
+  {{end}}<input type="hidden" name="mode" value="{{.Data.Request.Mode}}">
+  <input type="hidden" name="preview" value="1">
+  <button>Show what would change</button> <span class="dim">reads the files in the target, which can take a while</span>
+</form>
+{{end}}
+<section class="panel {{if .Data.Pre.InPlace}}danger-zone{{end}}">
+<form method="post" action="/restore" class="stack">
+  <input type="hidden" name="snapshot" value="{{.Data.Request.Snapshot}}">
+  <input type="hidden" name="target" value="{{.Data.Request.Target}}">
+  {{range .Data.Request.Includes}}<input type="hidden" name="include" value="{{.}}">
+  {{end}}
+  <input type="hidden" name="mode" value="{{.Data.Request.Mode}}">
+  {{if .Data.Pre.SpaceWarning}}
+  <label class="check"><input type="checkbox" name="ignore_space" value="1"> restore although the space looks too small</label>
+  {{end}}
+  {{if .Data.Pre.InPlace}}
+  <p class="dot bad">This replaces the current data.</p>
+  <label><span>Type <code>{{.Data.Request.Snapshot}}</code> to confirm</span> <input name="confirm" autocomplete="off"></label>
+  <div class="btnrow"><button class="danger">Restore</button> <a href="{{.Data.Back}}" class="btn">Back</a></div>
+  {{else}}
+  <div class="btnrow"><button class="primary">Restore</button> <a href="{{.Data.Back}}" class="btn">Back</a></div>
+  {{end}}
+</form>
+</section>
+{{end}}

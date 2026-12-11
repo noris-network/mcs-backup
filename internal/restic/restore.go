@@ -1,59 +1,120 @@
 package restic
 
 import (
-	"bytes"
-	"log"
-
-	cmdchain "github.com/rainu/go-command-chain"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"strings"
 )
 
-// Restore restores a backup. When a pipeCommand is given, restic will pipe
-// data to it, think "restic | pipeCommand".
-func (r Restic) Restore(snapshot, newTarget, pipeCommand string) (string, error) {
+// RestoreOptions describes one restore run.
+type RestoreOptions struct {
+	Snapshot string
+	Target   string
+	// Includes restricts the restore to these paths. They are paths, not
+	// patterns: a file named x[1] means only that file.
+	Includes []string
+	// IncludeFile names a file that lists the paths to restore, one per line.
+	IncludeFile string
+	// Delete removes files from the target that are not in the snapshot
+	// (within the included paths).
+	Delete bool
+	// Verify reads the restored files back and compares them.
+	Verify bool
+	// DryRun changes nothing and reports to OnItem what a restore would do
+	// with every file and directory: the action is "restored" (created),
+	// "updated" (overwritten), "unchanged" or "deleted".
+	DryRun bool
+	OnItem func(action, item string)
+	Extra  []string
+}
 
-	builder := cmdchain.Builder()
-
-	commandLine := []string{"restic"}
-	if r.UseS3V1 {
-		commandLine = append(commandLine, "-o", "s3.list-objects-v1=true")
+// literalPattern escapes what restic's pattern matcher gives a meaning to, so
+// that a path matches only itself. On the command line restic does not expand
+// $, unlike in an include file. It works on bytes: a name need not be UTF-8.
+func literalPattern(path string) string {
+	var b strings.Builder
+	for i := range len(path) {
+		if strings.IndexByte(`\*?[`, path[i]) >= 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(path[i])
 	}
+	return b.String()
+}
 
-	cmd1Err := &bytes.Buffer{}
-	cmd2Err := &bytes.Buffer{}
+func (o RestoreOptions) args() []string {
+	args := []string{"restore", "--json", "--target", o.Target}
+	if o.Delete {
+		args = append(args, "--delete")
+	}
+	if o.Verify {
+		args = append(args, "--verify")
+	}
+	if o.DryRun {
+		args = append(args, "--dry-run", "--verbose=2", "--no-lock")
+	}
+	for _, p := range o.Includes {
+		args = append(args, "--include", literalPattern(p))
+	}
+	if o.IncludeFile != "" {
+		args = append(args, "--include-file", o.IncludeFile)
+	}
+	return positional(append(args, o.Extra...), o.Snapshot)
+}
 
-	if pipeCommand != "" {
-		commandLine = append(commandLine, "dump", snapshot, "/stdin")
-		if r.Debug {
-			log.Printf(">>> %#v", commandLine)
-			log.Printf(">>> pipe command: %#v", pipeCommand)
+// Restore restores a snapshot and reports progress to onStatus (which may be nil).
+func (r *Repo) Restore(ctx context.Context, o RestoreOptions, onStatus func(RestoreStatus)) (RestoreSummary, error) {
+	var (
+		sum       RestoreSummary
+		gotResult bool
+	)
+	stdoutLine := func(line []byte) {
+		var m struct {
+			Type string `json:"message_type"`
 		}
-		builder.
-			Join(commandLine[0], commandLine[1:]...).WithErrorForks(cmd1Err).
-			Join(pipeCommand).WithErrorForks(cmd2Err)
-	} else {
-		target := r.WorkDir
-		if len(newTarget) > 0 {
-			target = newTarget
+		if json.Unmarshal(line, &m) != nil {
+			return
 		}
-		commandLine = append(commandLine, "restore", "--target", target, snapshot)
-		for _, path := range r.BackupPaths {
-			if path != "" {
-				commandLine = append(commandLine, "--include", path)
+		switch m.Type {
+		case "status":
+			var st RestoreStatus
+			if onStatus != nil && json.Unmarshal(line, &st) == nil {
+				onStatus(st)
+			}
+		case "verbose_status":
+			var it struct {
+				Action string `json:"action"`
+				Item   string `json:"item"`
+			}
+			if o.OnItem != nil && json.Unmarshal(line, &it) == nil {
+				o.OnItem(it.Action, it.Item)
+			}
+		case "summary":
+			if json.Unmarshal(line, &sum) == nil {
+				gotResult = true
 			}
 		}
-		if r.Debug {
-			log.Printf(">>> %#v", commandLine)
-		}
-		builder.Join(commandLine[0], commandLine[1:]...)
 	}
-	err := builder.Finalize().Run()
-	if err != nil {
-		if len(cmd1Err.String()) > 0 {
-			log.Printf(">>> restic: %v", cmd1Err)
-		}
-		if len(cmd2Err.String()) > 0 {
-			log.Printf(">>> pipe command: %v", cmd2Err)
-		}
+	if _, err := r.run(ctx, o.args(), runOpts{stdoutLine: stdoutLine}); err != nil {
+		return sum, err
 	}
-	return "", err
+	if !gotResult {
+		return sum, errors.New("restic restore: no summary in output")
+	}
+	return sum, nil
+}
+
+// Dump writes a file of a snapshot to w.
+func (r *Repo) Dump(ctx context.Context, snapshot, file string, w io.Writer) error {
+	_, err := r.run(ctx, positional([]string{"dump"}, snapshot, file), runOpts{stdout: w})
+	return err
+}
+
+// Peek writes a file of a snapshot to w without locking the repository, to
+// look at it: it works while a prune or a check holds the lock.
+func (r *Repo) Peek(ctx context.Context, snapshot, file string, w io.Writer) error {
+	_, err := r.run(ctx, positional([]string{"dump", "--no-lock"}, snapshot, file), runOpts{stdout: w})
+	return err
 }

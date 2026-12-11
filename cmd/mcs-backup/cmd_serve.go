@@ -1,240 +1,97 @@
 package main
 
 import (
-	"bytes"
+	"context"
+	"errors"
 	"fmt"
-	"io"
-	"log"
-	"net/http"
-	"runtime"
-	"strconv"
-	"strings"
-	"time"
+	"log/slog"
+	"sync"
 
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
+
+	"github.com/noris-network/mcs-backup/v2/internal/api"
+	"github.com/noris-network/mcs-backup/v2/internal/config"
+	"github.com/noris-network/mcs-backup/v2/internal/daemon"
+	"github.com/noris-network/mcs-backup/v2/internal/engine"
+	"github.com/noris-network/mcs-backup/v2/internal/notify"
+	"github.com/noris-network/mcs-backup/v2/internal/redact"
+	"github.com/noris-network/mcs-backup/v2/internal/service"
+	"github.com/noris-network/mcs-backup/v2/internal/webui"
 )
 
-type status struct {
-	Phase      uint64
-	Duration   float64
-	Successful uint64
-	InProgress bool
-	Error      string
-}
-
-type running struct {
-	PhaseRunning uint64
-}
-
-type metadata struct {
-	SnapshotLatest     uint64
-	SnapshotsAvailable uint64
-	SnapshotsForgot    uint64
-}
-
-var serveCmd = &cobra.Command{
-	Use:   "serve",
-	Short: "start backup server & serve metrics",
-	Args:  cobra.NoArgs,
-	Run:   serveFunc,
-}
-
-var infoCmd = &cobra.Command{
-	Use:   "info",
-	Short: "print configuration info",
-	Args:  cobra.NoArgs,
-	Run: func(cmd *cobra.Command, args []string) {
-		serveFunc(cmd, []string{"info"})
-	},
-}
-
-var flush = func() {}
-var cancelAutoEnable = make(chan struct{})
-
-func init() {
-	rootCmd.AddCommand(serveCmd)
-	rootCmd.AddCommand(infoCmd)
-	f := serveCmd.Flags()
-	f.Bool("noauth", false, "disable api auth")
-	f.BoolP("debug", "D", enableDebugOutput, "debug")
-}
-
-func serveFunc(cmd *cobra.Command, args []string) {
-	viper.BindPFlags(cmd.Flags())
-	dryrun := false
-	if len(args) == 1 && args[0] == "info" {
-		dryrun = true
-	}
-
-	printInfo(buildInfo)
-
-	// initialize s3, restic & metrics
-	initEnv(true)
-	initServer()
-	initializeS3(false)
-	initializeRestic(false)
-	initializeService(dryrun)
-
-	// print configuration and exit
-	if dryrun {
-		log.Printf("serve metrics on port %v", httpPort)
-		if restic.AutoUnlockAfter == 0 {
-			log.Print("auto unlock is not enabled")
-		} else {
-			log.Printf("auto unlock is set to %v", restic.AutoUnlockAfter)
-		}
-		return
-	}
-
-	// create http handlers
-
-	// prometheus
-	http.Handle("/metrics", promhttp.Handler())
-
-	// "homepage"
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<h3>mcs-backup<\h3><a href="/metrics">goto metrics</a>`)
-	})
-
-	http.HandleFunc("/api/mcs-backup/", func(w http.ResponseWriter, req *http.Request) {
-		warn := false
-		msg := "backup is "
-		switch {
-		case !checkAuth(req):
-			warn = true
-			msg = "forbidden"
-			w.WriteHeader(403)
-		case req.URL.Path == "/api/mcs-backup/enable":
-			msg += "now enabled"
-			backupEnabled = true
-		case req.URL.Path == "/api/mcs-backup/disable":
-			msg += "now disabled"
-			backupEnabled = false
-		case req.URL.Path == "/api/mcs-backup/status":
-			if backupEnabled {
-				msg += "enabled"
-			} else {
-				msg += "disabled"
-			}
-		case strings.HasPrefix(req.URL.Path, "/api/mcs-backup/maintenance/"):
-			duration, err := time.ParseDuration(req.URL.Path[len("/api/mcs-backup/maintenance/"):])
-			switch {
-			case err != nil:
-				msg = err.Error()
-			case duration == 0:
-				msg = "duration == 0"
-			default:
-				backupEnabled = false
-				enableAt := time.Now().Add(duration).Truncate(time.Second)
-				msg = fmt.Sprintf("backup disabled until %v", enableAt)
-				select {
-				case cancelAutoEnable <- struct{}{}:
-					loki.Infof("cancel previous auto-enable")
-				default:
-				}
-				go func() {
-					select {
-					case <-time.After(time.Until(enableAt)):
-					case <-cancelAutoEnable:
-						return
-					}
-					loki.Infof("backup enabled after maintenance window of %v", duration)
-					backupEnabled = true
-				}()
-			}
-		default:
-			warn = true
-			msg = fmt.Sprintf("unknown endpoint %#v called", req.URL.Path)
-			w.WriteHeader(404)
-		}
-		fmt.Fprint(w, msg)
-		msg = "api request: " + msg
-		if warn {
-			loki.Warnf(msg)
-		} else {
-			loki.Infof(msg)
-		}
-	})
-
-	http.HandleFunc("/healthz", func(w http.ResponseWriter, req *http.Request) {
-		fmt.Fprint(w, "ok")
-	})
-
-	// backup
-	http.HandleFunc("/api/mcs-backup", func(w http.ResponseWriter, req *http.Request) {
-		if strings.ToUpper(req.Method) != "POST" {
-			w.WriteHeader(400)
-			return
-		}
-
-		if !checkAuth(req) {
-			w.WriteHeader(403)
-			fmt.Fprint(w, "forbidden")
-			loki.Warnf("auth failed for api request")
-			return
-		}
-
-		gid := getGID()
-		log.Printf("[%d] backup triggered via API", gid)
-
-		if err := runBackup(w); err != nil {
-			loki.Errorf("[%d] error: %v", gid, err)
-			fmt.Fprintf(w, "error: %v", err)
-			return
-		}
-	})
-
-	backupEnabled = true
-
-	// start http server
-	log.Printf("serving metrics on port %v", httpPort)
-	log.Printf("ready")
-	log.Fatal(http.ListenAndServe(":"+strconv.Itoa(httpPort), nil))
-}
-
-func checkAuth(req *http.Request) bool {
-	if viper.GetBool("noauth") {
-		return true
-	}
-	return req.Header.Get("Authorization") == basicAuth
-}
-
-func runBackup(w http.ResponseWriter) error {
-	loki.Infof("backup triggered via API")
-
-	// write log output to STDOUT and ResponseWriter
-	orig := log.Writer()
-	multi := io.MultiWriter(orig, w)
-	log.SetOutput(multi)
-	defer log.SetOutput(orig)
-
-	if flusher, ok := w.(http.Flusher); ok {
-		flush = func() { flusher.Flush() }
-		restic.FlushFunc = flush
-		defer func() {
-			flush = func() {}
-			restic.FlushFunc = flush
-		}()
-	}
-	defer func() {
-		flush = func() {}
-		restic.FlushFunc = nil
-	}()
-
-	err := fullBackupRun()
+// loadConfig reads the configuration from the environment. An invalid
+// configuration is a usage error (exit code 2) that names every problem.
+func (a *app) loadConfig() (*config.Config, error) {
+	cfg, err := config.Load(a.environ())
 	if err != nil {
-		w.Write(fmt.Appendf(nil, "<<<< ERROR: %v >>>>\n", err))
+		return nil, usageError(fmt.Errorf("invalid configuration:\n%w", err))
 	}
-	return err
+	return cfg, nil
 }
 
-func getGID() uint64 {
-	b := make([]byte, 64)
-	b = b[:runtime.Stack(b, false)]
-	b = bytes.TrimPrefix(b, []byte("goroutine "))
-	b = b[:bytes.IndexByte(b, ' ')]
-	n, _ := strconv.ParseUint(string(b), 10, 64)
-	return n
+func (a *app) newServeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "serve",
+		Short: "Run the backup service",
+		Long: `Run the backup service: it schedules and runs backups, serves the metrics and
+probes on BACKUP_HTTP_PORT, and listens on a Unix socket for the other commands.`,
+		Args: usageArgs(cobra.NoArgs),
+		RunE: a.serve,
+	}
+}
+
+func (a *app) serve(cmd *cobra.Command, _ []string) error {
+	ctx := cmd.Context()
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return err
+	}
+	// the log quotes restic, the scripts and the notification command, which can print secrets
+	log := slog.New(redact.New(cfg.Environ()).Handler(newLogger(a.stdout, a.getenv).Handler()))
+	for _, w := range cfg.Warnings {
+		log.WarnContext(ctx, w)
+	}
+
+	// Only one service per socket: this has to come before anything else starts.
+	ln, err := api.Listen(ctx, cfg.Server.Socket)
+	if err != nil {
+		return err
+	}
+
+	var notifier daemon.Notifier
+	if cfg.Notify.Command != "" {
+		notifier = notify.New(notify.Config{
+			Command: cfg.Notify.Command, On: cfg.Notify.On, Timeout: cfg.Notify.Timeout,
+			Host: cfg.Host, Env: cfg.Environ(), Log: log,
+		})
+	}
+	web := webui.NewManager(webui.ManagerOptions{Addr: cfg.Server.WebAddr, Token: cfg.Server.WebToken, Log: log})
+	defer web.Close()
+	d := daemon.New(daemon.Options{
+		Config: cfg, Engine: engine.NewFromConfig(cfg, log), Notifier: notifier, WebUI: web, Logger: log,
+		Version: version(), HTTPAddr: fmt.Sprintf(":%d", cfg.Server.HTTPPort),
+		Env: func(reveal bool) (service.EnvInfo, error) { return engine.EnvInfo(cfg, reveal), nil },
+	})
+
+	web.Attach(d)
+	if cfg.Server.WebAddr != "" {
+		// a busy port or a bad address must not stop the service
+		if _, err := web.Enable("", 0); err != nil {
+			log.ErrorContext(ctx, "the web UI could not be started", "error", err)
+		}
+	}
+
+	log.InfoContext(ctx, "mcs-backup starting", "version", version(), "host", cfg.Host, "socket", cfg.Server.Socket,
+		"http_port", cfg.Server.HTTPPort, "append_only", cfg.AppendOnly)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg   sync.WaitGroup
+		errs [2]error
+	)
+	wg.Go(func() { errs[0] = d.Run(runCtx); cancel() })
+	wg.Go(func() { errs[1] = api.Serve(runCtx, ln, d, log); cancel() })
+	wg.Wait()
+	return errors.Join(errs[:]...)
 }

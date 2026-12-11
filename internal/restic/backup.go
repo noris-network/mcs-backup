@@ -1,188 +1,144 @@
 package restic
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
+	"context"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
-	"log"
-	"os"
-	"os/exec"
+	"path/filepath"
 	"strings"
-	"time"
 )
 
-// report interval
-const reportEvery = 5 * time.Second
+// maxErrors limits how many unreadable files a BackupSummary lists.
+const maxErrors = 20
 
-// Summary of backup metrics returned by restic
-type Summary struct {
-	DataProcessed   uint64  `json:"total_bytes_processed"`
-	DataAdded       uint64  `json:"data_added"`
-	DataBlobs       uint64  `json:"data_blobs"`
-	DirsChanged     uint64  `json:"dirs_changed"`
-	DirsNew         uint64  `json:"dirs_new"`
-	DirsUnmodified  uint64  `json:"dirs_unmodified"`
-	Elapsed         float64 `json:"total_duration"`
-	FilesChanged    uint64  `json:"files_changed"`
-	FilesNew        uint64  `json:"files_new"`
-	FilesProcessed  uint64  `json:"total_files_processed"`
-	FilesUnmodified uint64  `json:"files_unmodified"`
-	SnapshotID      string  `json:"snapshot_id"`
-	TreeBlobs       uint64  `json:"tree_blobs"`
-	SnapshotIsEmpty bool
+// maxOutput limits how many lines of text output a BackupSummary keeps.
+const maxOutput = 20
+
+// BackupOptions describes one backup run.
+type BackupOptions struct {
+	Host     string
+	Tags     []string
+	Parent   string // snapshot to use as parent, empty for restic's default
+	Excludes []string
+	// Paths are backed up relative to the working directory.
+	Paths []string
+	// StdinCommand, if set, backs up the output of this command instead of
+	// files, stored as StdinFilename.
+	StdinCommand  []string
+	StdinFilename string
+	Extra         []string
 }
 
-// messageT all fields that a running backup spews out
-type messageT struct {
-	MessageType    string  `json:"message_type"`
-	PercentDone    float64 `json:"percent_done"`
-	FilesDone      int     `json:"files_done"`
-	TotalFiles     uint64  `json:"total_files"`
-	TotalBytes     uint64  `json:"total_bytes"`
-	SecondsElapsed int     `json:"seconds_elapsed"`
-	SnapshotID     string  `json:"snapshot_id"`
-	Summary
+func (o BackupOptions) args() ([]string, error) {
+	if err := checkTags(o.Tags...); err != nil {
+		return nil, err
+	}
+	args := []string{"backup", "--json", "--host", o.Host}
+	for _, t := range o.Tags {
+		args = append(args, "--tag", t)
+	}
+	if o.Parent != "" {
+		args = append(args, "--parent", o.Parent)
+	}
+	for _, e := range o.Excludes {
+		args = append(args, "--exclude", e)
+	}
+	args = append(args, o.Extra...)
+	if len(o.StdinCommand) > 0 {
+		args = append(args, "--stdin-from-command", "--stdin-filename", o.StdinFilename)
+		return positional(args, o.StdinCommand...), nil
+	}
+	return positional(args, o.Paths...), nil
 }
 
-// Backup runs a backup, when pipeCommand is not empty it will be run and it's
-// stdout will be piped into restic, think "pipeCommand | restic".
-func (r Restic) Backup(pipeCommand string) (Summary, error) {
-
-	summary := Summary{}
-	snapshotID := ""
-
-	backupPaths := r.BackupPaths
-	if len(backupPaths) == 0 {
-		backupPaths = []string{"./"}
+// checkTags rejects tags restic would split at commas.
+func checkTags(tags ...string) error {
+	for _, t := range tags {
+		if t == "" || strings.Contains(t, ",") {
+			return fmt.Errorf("invalid tag %q: must not be empty or contain a comma", t)
+		}
 	}
+	return nil
+}
 
-	excludePaths := []string{}
-	for _, path := range r.ExcludePaths {
-		excludePaths = append(excludePaths, "--exclude", path)
-	}
-
-	// required for pipe mode
-	pipeError := make(chan error, 1)
-	pipeMsg := make(chan string, 1)
-	if pipeCommand != "" {
-		backupPaths = []string{"--stdin"}
-	}
-
-	// build and configure command
-	commandLine := []string{"restic", "backup", "--json", "--host=dummy"}
-	if r.UseS3V1 {
-		commandLine = append(commandLine, "-o", "s3.list-objects-v1=true")
-	}
-	commandLine = append(commandLine, excludePaths...)
-	commandLine = append(commandLine, backupPaths...)
-	if r.Debug {
-		log.Printf(">>> %#v", commandLine)
-	}
-	cmd := exec.Command(commandLine[0], commandLine[1:]...)
-	cmd.Dir = r.WorkDir
-	stderr := bytes.Buffer{}
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
+// Backup runs a backup and reports progress to onStatus (which may be nil).
+// If restic created the snapshot but could not read some files, the summary
+// is valid and the error satisfies errors.Is(err, ErrIncomplete).
+func (r *Repo) Backup(ctx context.Context, o BackupOptions, onStatus func(BackupStatus)) (BackupSummary, error) {
+	args, err := o.args()
 	if err != nil {
-		return summary, fmt.Errorf("Backup: StdoutPipe: %w", err)
+		return BackupSummary{}, err
 	}
-
-	// read input from pipe?
-	if pipeCommand != "" {
-		if r.Debug {
-			log.Printf(">>> pipe command: %#v", pipeCommand)
+	var (
+		sum       BackupSummary
+		gotResult bool
+	)
+	stdoutLine := func(line []byte) {
+		var m struct {
+			Type string `json:"message_type"`
 		}
-		pipeStderr := bytes.Buffer{}
-		pipeReader, pipeWriter, _ := os.Pipe()
-		pipeCmd := exec.Command(pipeCommand)
-		pipeCmd.Stdout = pipeWriter
-		pipeCmd.Dir = r.WorkDir
-		pipeCmd.Stderr = &pipeStderr
-		cmd.Stdin = pipeReader
-		if err := pipeCmd.Start(); err != nil {
-			return summary, fmt.Errorf("Backup: Start InPipe: %w", err)
+		if json.Unmarshal(line, &m) != nil {
+			return
 		}
-		go func() {
-			err := pipeCmd.Wait()
-			if err != nil {
-				log.Printf("InPipe: %v", err)
-				pipeMsg <- pipeStderr.String()
+		switch m.Type {
+		case "status":
+			var st BackupStatus
+			if onStatus != nil && json.Unmarshal(line, &st) == nil {
+				onStatus(st)
 			}
-			pipeWriter.Close()
-			pipeError <- err
-		}()
-	} else {
-		pipeError <- nil
-	}
-
-	// start command
-	if err := cmd.Start(); err != nil {
-		return summary, fmt.Errorf("Backup: Start: %w", err)
-	}
-
-	// re-usable report printer
-	printReport := func(message messageT) {
-		log.Printf(
-			"  [%s] Files done: %6d  Files total: %6d",
-			hfDuration(message.SecondsElapsed), message.FilesDone, message.TotalFiles)
-		r.FlushFunc()
-	}
-
-	// read stdout as lines
-	scanner := bufio.NewScanner(stdout)
-	lastReport := time.Time{}
-	lastMessage := messageT{}
-	for scanner.Scan() {
-		message := messageT{}
-		data := scanner.Bytes()
-		err = json.Unmarshal(data, &message)
-		if err != nil {
-			log.Printf("<<< %s >>>", data)
-			log.Printf("<<< %v >>>", data)
-			return summary, fmt.Errorf("Backup: Unmarshal: %w", err)
-		}
-		if message.MessageType == "summary" {
-			summary = message.Summary
-			snapshotID = message.SnapshotID
-			summary.SnapshotID = snapshotID
-			continue
-		}
-		lastMessage = message
-		if time.Since(lastReport) > reportEvery {
-			lastReport = time.Now()
-			printReport(message)
+		case "summary":
+			if json.Unmarshal(line, &sum) == nil {
+				gotResult = true
+			}
 		}
 	}
-	printReport(lastMessage)
+	// Unreadable files are reported on stderr, and so is what the stdin
+	// command writes there, as text: "subprocess <command>: <line>".
+	var errs, cmdOut, out []string
+	var prefix string
+	if len(o.StdinCommand) > 0 {
+		prefix = "subprocess " + o.StdinCommand[0] + ": "
+	}
+	stderrLine := func(line []byte) {
+		var m struct {
+			Type  string `json:"message_type"`
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		switch {
+		case json.Unmarshal(line, &m) == nil:
+			if m.Type == "error" && len(errs) < maxErrors {
+				errs = append(errs, m.Error.Message)
+			}
+		case prefix != "" && strings.HasPrefix(string(line), prefix):
+			cmdOut = keepLast(cmdOut, strings.TrimPrefix(string(line), prefix))
+		default:
+			out = keepLast(out, string(line))
+		}
+	}
 
-	// wait for the command to exit
-	err = cmd.Wait()
+	_, err = r.run(ctx, args, runOpts{stdoutLine: stdoutLine, stderrLine: stderrLine})
+	sum.Errors, sum.CommandOutput, sum.Output = errs, cmdOut, out
+	if err != nil && !errors.Is(err, ErrIncomplete) && len(cmdOut) > 0 {
+		// the reason of a failed command is in its own words, not in restic's
+		err = fmt.Errorf("%w; %s said: %s", err, filepath.Base(o.StdinCommand[0]), cmdOut[len(cmdOut)-1])
+	}
 	if err != nil {
-		if snapshotID != "" {
-			r.Forget(snapshotID)
-		}
-		msg := stderr.String()
-		// ignore failed backup when no files are present
-		if !strings.Contains(msg, "snapshot is empty") {
-			return summary, fmt.Errorf("Backup: %w (%v)", err, msg)
-		}
-		summary.SnapshotIsEmpty = true
+		return sum, err // for ErrIncomplete the snapshot exists and sum is valid
 	}
-	err = <-pipeError
-	if err != nil {
-		if snapshotID != "" {
-			r.Forget(snapshotID)
-		}
-		msg := <-pipeMsg
-		return summary, fmt.Errorf("Backup: InPipe: %w (%#v)", err, msg)
+	if !gotResult {
+		return sum, errors.New("restic backup: no summary in output")
 	}
-	return summary, nil
+	return sum, nil
 }
 
-// hfDuration -- print durations in a 'human friendly' way like restic. this
-// simple implementation just works for durations up to 23h59m59s, but this
-// should be sufficiant for backup durations 🤞
-func hfDuration(s int) string {
-	return time.Time{}.Add(time.Duration(s) * time.Second).Format("15:04:05")
+// keepLast appends line and drops the oldest lines beyond maxOutput.
+func keepLast(lines []string, line string) []string {
+	lines = append(lines, line)
+	if len(lines) > maxOutput {
+		lines = lines[len(lines)-maxOutput:]
+	}
+	return lines
 }
