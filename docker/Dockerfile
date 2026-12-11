@@ -1,5 +1,5 @@
 #       https://hub.docker.com/_/golang
-FROM    --platform=$BUILDPLATFORM golang:1.27.4-trixie AS builder
+FROM    --platform=$BUILDPLATFORM golang:1.27.5-trixie AS builder
 WORKDIR /src
 ARG     TARGETOS
 ARG     TARGETARCH
@@ -11,7 +11,7 @@ RUN     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
         go build -trimpath -ldflags="-s -w -X 'main.build=$VERSION'" -o /out/mcs-backup ./cmd/mcs-backup
 
 #       https://hub.docker.com/_/alpine
-FROM    alpine:3.24.4
+FROM    alpine:3.25.0
 
 #       https://github.com/restic/restic/releases
 ARG     RESTIC_VERSION=0.20.0
